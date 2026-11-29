@@ -311,10 +311,7 @@ func (f *FlagSet) Parse(arguments []string) error {
 	f.parsed = true
 	f.args = make([]string, 0, len(arguments))
 
-	if len(arguments) == 0 {
-		return nil
-	}
-
+	// An empty argv needs no early return: parseArgs loops over it zero times.
 	set := func(_ *Flag, name, value string) error {
 		return f.Set(name, value)
 	}

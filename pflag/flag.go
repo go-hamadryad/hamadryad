@@ -234,17 +234,21 @@ func (f *FlagSet) normalizeFlagName(name string) NormalizedName {
 // in primordial order if f.SortFlags is false, calling fn for each.
 // It visits all flags, even those not set.
 func (f *FlagSet) VisitAll(fn func(*Flag)) {
-	if len(f.formal) == 0 {
-		return
-	}
-	flags := f.formal
-	if f.SortFlags {
-		if len(f.sortedFormal) != len(f.formal) {
-			f.sortedFormal = sortedByName(f.formal)
+	visitOrdered(f.SortFlags, f.formal, &f.sortedFormal, fn)
+}
+
+// visitOrdered calls fn for each flag of list, in definition order or, when
+// sorted is set, in name order. *cache holds the name-ordered copy and is
+// rebuilt only when list has grown since; the empty list needs no copy
+// because a cache of the same (zero) length is already current.
+func visitOrdered(sorted bool, list []*Flag, cache *[]*Flag, fn func(*Flag)) {
+	if sorted {
+		if len(*cache) != len(list) {
+			*cache = sortedByName(list)
 		}
-		flags = f.sortedFormal
+		list = *cache
 	}
-	for _, flag := range flags {
+	for _, flag := range list {
 		fn(flag)
 	}
 }
@@ -253,19 +257,7 @@ func (f *FlagSet) VisitAll(fn func(*Flag)) {
 // in primordial order if f.SortFlags is false, calling fn for each.
 // It visits only those flags that have been set.
 func (f *FlagSet) Visit(fn func(*Flag)) {
-	if len(f.actual) == 0 {
-		return
-	}
-	flags := f.actual
-	if f.SortFlags {
-		if len(f.sortedActual) != len(f.actual) {
-			f.sortedActual = sortedByName(f.actual)
-		}
-		flags = f.sortedActual
-	}
-	for _, flag := range flags {
-		fn(flag)
-	}
+	visitOrdered(f.SortFlags, f.actual, &f.sortedActual, fn)
 }
 
 // HasFlags returns a bool to indicate if the FlagSet has any flags defined.

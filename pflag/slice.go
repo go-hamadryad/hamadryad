@@ -54,12 +54,9 @@ func csvFieldNeedsQuotes(field string) bool {
 
 // sliceFromString decodes the "[a,b]" text a slice Value prints.
 func sliceFromString(sval string) ([]string, error) {
-	sval = sval[1 : len(sval)-1]
-	// An empty string would cause a slice with one (empty) string
-	if len(sval) == 0 {
-		return []string{}, nil
-	}
-	return readAsCSV(sval)
+	// readAsCSV maps the empty text to an empty slice, where the CSV reader
+	// alone would see one empty string; the check lives there, once.
+	return readAsCSV(sval[1 : len(sval)-1])
 }
 
 // -- stringSlice Value
