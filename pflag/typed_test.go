@@ -250,30 +250,32 @@ func TestSliceFlags(t *testing.T) {
 
 func TestSliceFlagForms(t *testing.T) {
 	fs := quiet()
-	var a []int
-	var b []int32
+	// each flag has its own variable: the default text is read at first use,
+	// so two flags sharing one variable would both show the later default
+	var a, a2 []int
+	var b, b2 []int32
 	fs.IntSliceVar(&a, "a", []int{1}, "")
-	fs.IntSliceVarP(&a, "a2", "x", []int{2}, "")
+	fs.IntSliceVarP(&a2, "a2", "x", []int{2}, "")
 	fs.Int32SliceVar(&b, "b", []int32{3}, "")
-	fs.Int32SliceVarP(&b, "b2", "y", []int32{4}, "")
-	var i64 []int64
+	fs.Int32SliceVarP(&b2, "b2", "y", []int32{4}, "")
+	var i64, i64b []int64
 	fs.Int64SliceVar(&i64, "c", []int64{5}, "")
-	fs.Int64SliceVarP(&i64, "c2", "z", []int64{6}, "")
-	var u []uint
+	fs.Int64SliceVarP(&i64b, "c2", "z", []int64{6}, "")
+	var u, ub []uint
 	fs.UintSliceVar(&u, "d", []uint{7}, "")
-	fs.UintSliceVarP(&u, "d2", "w", []uint{8}, "")
-	var f32 []float32
+	fs.UintSliceVarP(&ub, "d2", "w", []uint{8}, "")
+	var f32, f32b []float32
 	fs.Float32SliceVar(&f32, "e", []float32{1}, "")
-	fs.Float32SliceVarP(&f32, "e2", "v", []float32{2}, "")
-	var f64 []float64
+	fs.Float32SliceVarP(&f32b, "e2", "v", []float32{2}, "")
+	var f64, f64b []float64
 	fs.Float64SliceVar(&f64, "f", []float64{1}, "")
-	fs.Float64SliceVarP(&f64, "f2", "u", []float64{2}, "")
-	var d []time.Duration
+	fs.Float64SliceVarP(&f64b, "f2", "u", []float64{2}, "")
+	var d, db []time.Duration
 	fs.DurationSliceVar(&d, "g", []time.Duration{1}, "")
-	fs.DurationSliceVarP(&d, "g2", "t", []time.Duration{2}, "")
-	var bl []bool
+	fs.DurationSliceVarP(&db, "g2", "t", []time.Duration{2}, "")
+	var bl, blb []bool
 	fs.BoolSliceVar(&bl, "h", []bool{true}, "")
-	fs.BoolSliceVarP(&bl, "h2", "s", []bool{false}, "")
+	fs.BoolSliceVarP(&blb, "h2", "s", []bool{false}, "")
 	fs.IntSliceP("p", "p", []int{3}, "")
 	fs.Int32SliceP("q", "q", []int32{3}, "")
 	fs.Int64SliceP("r", "r", []int64{3}, "")
@@ -299,8 +301,8 @@ func TestSliceFlagForms(t *testing.T) {
 	if err := fs.Parse([]string{"-x", "5", "-p", "6", "-o", "false", "--h=t,f"}); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(a) != "[5]" {
-		t.Errorf("a = %v", a)
+	if fmt.Sprint(a2) != "[5]" || fmt.Sprint(a) != "[1]" {
+		t.Errorf("a2 = %v, a = %v", a2, a)
 	}
 }
 
@@ -417,13 +419,13 @@ func TestStringToNumberFlags(t *testing.T) {
 
 func TestStringToNumberForms(t *testing.T) {
 	fs := quiet()
-	var a map[string]int
+	var a, a2 map[string]int
 	fs.StringToIntVar(&a, "a", map[string]int{"k": 1}, "")
-	fs.StringToIntVarP(&a, "b", "x", map[string]int{"k": 2}, "")
+	fs.StringToIntVarP(&a2, "b", "x", map[string]int{"k": 2}, "")
 	fs.StringToIntP("c", "y", map[string]int{"k": 3}, "")
-	var b map[string]int64
+	var b, b2 map[string]int64
 	fs.StringToInt64Var(&b, "d", map[string]int64{"k": 4}, "")
-	fs.StringToInt64VarP(&b, "e", "z", map[string]int64{"k": 5}, "")
+	fs.StringToInt64VarP(&b2, "e", "z", map[string]int64{"k": 5}, "")
 	fs.StringToInt64P("f", "w", map[string]int64{"k": 6}, "")
 	for i, name := range []string{"a", "b", "c", "d", "e", "f"} {
 		if fl := fs.Lookup(name); fl == nil || fl.DefValue != fmt.Sprintf("[k=%d]", i+1) {
