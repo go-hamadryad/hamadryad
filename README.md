@@ -8,10 +8,20 @@
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
 
-> **Status: v0.1.0 ships the flag layer only.** The cobra core (commands, the
-> compile-time tree) does not exist yet. What is built is `pflag`, the flag library
-> cobra stands on, as a substitute for spf13/pflag. The rest of this page is the
-> intent, not features that exist.
+> **Status: the flag layer, plus a first cobra core.** `pflag` is the flag library
+> cobra stands on, as a substitute for spf13/pflag. `cobra` (new, unreleased until
+> its tag) is a **verbatim port of spf13/cobra v1.10.2 onto our pflag**: the whole
+> command, args, completion and flag-group surface, with `text/template` still
+> rendering help and usage. It is checked against upstream cobra as a test-only
+> oracle (`oracle/cobra_test.go`: the same command tree built twice, the same argv,
+> stdout, stderr, error, command run and hook order compared). It is **not faster
+> yet**: the compile-time tree, a template-free help and the start-up measurement
+> are the next slices. The rest of this page is the intent, not features that exist.
+>
+> Differences from upstream cobra: no package-level `pflag.CommandLine` is merged
+> into the root (our pflag has none), and on Windows the "started by Explorer" check
+> is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
+> third-party dependencies. The `doc` generators are not ported.
 
 ## What v0.1.0 contains
 
