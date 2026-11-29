@@ -594,6 +594,11 @@ func TestCobraDifferential(t *testing.T) {
 			if want != got {
 				t.Errorf("%s: output differs\n--- upstream\n%s\n--- ours\n%s", name, want, got)
 			}
+			// A scenario that panics before running anything compares nothing:
+			// it passed vacuously for a whole round of customisations once.
+			if strings.HasPrefix(want.err, "PANIC") && !strings.Contains(sc.name, "panic") {
+				t.Errorf("%s: vacuous, both packages panic: %s", name, want.err)
+			}
 		}
 	}
 }

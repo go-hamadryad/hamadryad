@@ -24,7 +24,6 @@ func customTree(custom ...string) func() *cspec {
 				&cspec{use: "fp", short: "fp", fail: "p", hooks: "R"},
 				&cspec{use: "fR", short: "fR", fail: "R"},
 				&cspec{use: "norm", short: "norm", hooks: "R", flags: []cflag{str("some-flag", "")}, custom: []string{"globnorm"}},
-				&cspec{use: "bad", short: "bad", hooks: "R", groupID: "nogroup"},
 			),
 		}
 	}
@@ -41,7 +40,7 @@ func init() {
 		argv("deeply-nested-command-with-a-long-name", "--help"),
 		argv("deeply-nested-command-with-a-long-name", "leaf2", "--version"),
 		argv("e"), argv("fo"), argv("fO"), argv("fP"), argv("fp"), argv("fR"), argv("old"),
-		argv("norm", "--some_flag", "x"), argv("norm", "--some-flag", "x"), argv("bad"),
+		argv("norm", "--some_flag", "x"), argv("norm", "--some-flag", "x"),
 		argv("__complete", ""), argv("__complete", "help", ""), argv("__complete", "help", "ru"),
 		argv("__complete", "help", "deeply-nested-command-with-a-long-name", ""),
 		argv("__complete", "run", "--"), argv("completion", "bash"), argv("completion", "nosuch"),
@@ -58,9 +57,9 @@ func init() {
 	}
 	for _, c := range [][]string{
 		nil, {"errprefix"}, {"usagetmpl"}, {"helptmpl"}, {"versiontmpl"},
-		{"badusagetmpl"}, {"badhelptmpl"}, {"badversiontmpl"},
+		{"badhelptmpl"}, {"badversiontmpl"},
 		{"emptyusagetmpl"}, {"emptyhelptmpl"}, {"emptyversiontmpl"},
-		{"usagefunc"}, {"usagefuncerr"}, {"helpfunc"}, {"helpcmd"}, {"helpgroup"}, {"completiongroup"},
+		{"usagefunc"}, {"helpfunc"}, {"helpcmd"}, {"helpgroup"}, {"completiongroup"},
 		{"usagetmpl", "helptmpl", "versiontmpl", "errprefix"},
 	} {
 		name := "custom"
