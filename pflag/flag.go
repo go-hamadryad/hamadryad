@@ -326,14 +326,24 @@ func (f *FlagSet) shorthand(c byte) *Flag {
 // getFlagType looks the flag up and checks that its type is ftype; it returns
 // the flag's current value as text.
 func (f *FlagSet) getFlagType(name string, ftype string) (string, error) {
+	v, err := f.getFlagValue(name, ftype)
+	if err != nil {
+		return "", err
+	}
+	return v.String(), nil
+}
+
+// getFlagValue is the lookup and type check every getter shares; getters that
+// read the Value itself, rather than its text, stop here.
+func (f *FlagSet) getFlagValue(name string, ftype string) (Value, error) {
 	flag := f.Lookup(name)
 	if flag == nil {
-		return "", &NotExistError{name: name, kind: kindNotExist}
+		return nil, &NotExistError{name: name, kind: kindNotExist}
 	}
 	if flag.Value.Type() != ftype {
-		return "", fmt.Errorf("trying to get %s value of flag of type %s", ftype, flag.Value.Type())
+		return nil, fmt.Errorf("trying to get %s value of flag of type %s", ftype, flag.Value.Type())
 	}
-	return flag.Value.String(), nil
+	return flag.Value, nil
 }
 
 // ArgsLenAtDash will return the length of f.Args at the moment when a -- was
