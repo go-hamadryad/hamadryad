@@ -59,7 +59,7 @@ func (f *FlagSet) BoolVar(p *bool, name string, value bool, usage string) {
 
 // BoolVarP is like BoolVar, but accepts a shorthand letter that can be used after a single dash.
 func (f *FlagSet) BoolVarP(p *bool, name, shorthand string, value bool, usage string) {
-	flag := f.VarPF(newBoolValue(value, p), name, shorthand, usage)
+	flag := f.varP(newBoolValue(value, p), name, shorthand, usage)
 	flag.NoOptDefVal = "true"
 }
 
@@ -97,6 +97,6 @@ func (f *FlagSet) BoolFunc(name string, usage string, fn func(string) error) {
 
 // BoolFuncP is like BoolFunc, but accepts a shorthand letter that can be used after a single dash.
 func (f *FlagSet) BoolFuncP(name, shorthand string, usage string, fn func(string) error) {
-	flag := f.VarPF(boolfuncValue(fn), name, shorthand, usage)
+	flag := f.varP(boolfuncValue(fn), name, shorthand, usage)
 	flag.NoOptDefVal = "true"
 }

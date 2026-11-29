@@ -125,6 +125,21 @@ type Flag struct {
 	Hidden              bool                // used by cobra.Command to allow flags to be hidden from help/usage text
 	ShorthandDeprecated string              // If the shorthand of this flag is deprecated, this string is the new or now thing to use
 	Annotations         map[string][]string // used by cobra.Command bash autocomple code
+
+	// defPending is set by a definer that has not yet formatted DefValue.
+	// Every path that hands the Flag to a caller, or that lets the Value
+	// change, goes through resolveDefault first.
+	defPending bool
+}
+
+// resolveDefault formats DefValue from the Value, once. It is called before
+// the Value can move away from its default.
+func (flag *Flag) resolveDefault() *Flag {
+	if flag.defPending {
+		flag.DefValue = flag.Value.String()
+		flag.defPending = false
+	}
+	return flag
 }
 
 // Value is the interface to the dynamic value stored in a flag.
@@ -249,7 +264,7 @@ func visitOrdered(sorted bool, list []*Flag, cache *[]*Flag, fn func(*Flag)) {
 		list = *cache
 	}
 	for _, flag := range list {
-		fn(flag)
+		fn(flag.resolveDefault())
 	}
 }
 
@@ -284,7 +299,7 @@ func (f *FlagSet) lookup(name string) *Flag {
 	if len(f.formal) <= indexThreshold {
 		for _, flag := range f.formal {
 			if flag.Name == name {
-				return flag
+				return flag.resolveDefault()
 			}
 		}
 		return nil
@@ -295,7 +310,10 @@ func (f *FlagSet) lookup(name string) *Flag {
 			f.index[flag.Name] = flag
 		}
 	}
-	return f.index[name]
+	if flag := f.index[name]; flag != nil {
+		return flag.resolveDefault()
+	}
+	return nil
 }
 
 // ShorthandLookup returns the Flag structure of the short handed flag,
@@ -317,7 +335,7 @@ func (f *FlagSet) ShorthandLookup(name string) *Flag {
 func (f *FlagSet) shorthand(c byte) *Flag {
 	for _, flag := range f.formal {
 		if flag.Shorthand != "" && flag.Shorthand[0] == c {
-			return flag
+			return flag.resolveDefault()
 		}
 	}
 	return nil
@@ -485,21 +503,27 @@ func (f *FlagSet) Var(value Value, name string, usage string) {
 
 // VarPF is like VarP, but returns the flag created
 func (f *FlagSet) VarPF(value Value, name, shorthand, usage string) *Flag {
-	// Remember the default value as a string; it won't change.
-	flag := &Flag{
-		Name:      name,
-		Shorthand: shorthand,
-		Usage:     usage,
-		Value:     value,
-		DefValue:  value.String(),
-	}
-	f.AddFlag(flag)
-	return flag
+	return f.varP(value, name, shorthand, usage).resolveDefault()
 }
 
 // VarP is like Var, but accepts a shorthand letter that can be used after a single dash.
 func (f *FlagSet) VarP(value Value, name, shorthand, usage string) {
-	f.VarPF(value, name, shorthand, usage)
+	f.varP(value, name, shorthand, usage)
+}
+
+// varP defines the flag and leaves its default text to be formatted at first
+// use (the default is the Value's text as it stands until then; it won't
+// change afterwards).
+func (f *FlagSet) varP(value Value, name, shorthand, usage string) *Flag {
+	flag := &Flag{
+		Name:       name,
+		Shorthand:  shorthand,
+		Usage:      usage,
+		Value:      value,
+		defPending: true,
+	}
+	f.AddFlag(flag)
+	return flag
 }
 
 // AddFlag will add the flag to the FlagSet
