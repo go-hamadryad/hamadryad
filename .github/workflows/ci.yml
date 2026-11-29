@@ -53,6 +53,26 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  # oracle/ is its own module: the differential tests run the same inputs
+  # through upstream spf13/pflag and cobra (fetched, never copied) and through
+  # hamadryad. Nothing of upstream is vendored into the published packages.
+  oracle:
+    name: oracle build + vet + test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: oracle
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: oracle/go.mod
+          cache: true
+          cache-dependency-path: oracle/go.sum
+      - run: go version
+      - run: go vet ./...
+      - run: go test ./...
+
   # The baseline every later number is read against: the fwimg#41 protocol
   # (static binaries, CGO_ENABLED=0, one core, interleaved rounds, medians) on
   # the four probe programs. Nothing here gates on a threshold; it records.
