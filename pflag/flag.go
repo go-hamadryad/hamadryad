@@ -1,0 +1,552 @@
+// Copyright 2009 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package pflag is a substitute for spf13/pflag v1.1.0: the same exported
+// names and behaviour (POSIX/GNU-style --flags, shorthands, interspersed
+// arguments), rewritten for start-up cost. It follows flag.go, errors.go and
+// the typed value files of that release; the module's oracle/ tests run the
+// same argument lists through both and compare.
+//
+// Left out on purpose, to come as opt-in sub-packages: the CommandLine set
+// and its package-level functions, the goflag bridge, and the IP/net types.
+package pflag
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+)
+
+// ErrHelp is the error returned if the flag -help is invoked but no such flag is defined.
+var ErrHelp = errors.New("pflag: help requested")
+
+// osExit is replaced by tests: ExitOnError calls it.
+var osExit = os.Exit
+
+// ErrorHandling defines how to handle flag parsing errors.
+type ErrorHandling int
+
+const (
+	// ContinueOnError will return an err from Parse() if an error is found
+	ContinueOnError ErrorHandling = iota
+	// ExitOnError will call os.Exit(2) if an error is found when parsing
+	ExitOnError
+	// PanicOnError will panic() if an error is found when parsing flags
+	PanicOnError
+)
+
+// UnknownFlagsHandling decides how to handle unknown flags
+type UnknownFlagsHandling int
+
+const (
+	// ErrorOnUnknownFlag will return an error if an unknown flag is found
+	ErrorOnUnknownFlag UnknownFlagsHandling = iota
+	// IgnoreUnknownFlag will ignore unknown flags and continue parsing rest of the flags
+	IgnoreUnknownFlag
+	// PassUnknownFlagToArgs will treat unknown flags as non-flag arguments.
+	// Combined shorthand flags mixed with known ones and unknown ones results
+	// combined flags only with unknown ones.
+	// E.g. -fghi results -gh if only `f` and `i` are known.
+	PassUnknownFlagToArgs
+)
+
+// ParseErrorsAllowlist defines the parsing errors that can be ignored
+type ParseErrorsAllowlist struct {
+	// UnknownFlags will ignore unknown flags errors and continue parsing rest of the flags
+	// Deprecated: Use UnknownFlagsHandling instead
+	UnknownFlags bool
+
+	// UnknownFlagsHandling decides how to handle unknown flags. Defaults to ErrorOnUnknownFlag.
+	UnknownFlagsHandling UnknownFlagsHandling
+}
+
+// ParseErrorsWhitelist defines the parsing errors that can be ignored.
+//
+// Deprecated: use [ParseErrorsAllowlist] instead.
+type ParseErrorsWhitelist = ParseErrorsAllowlist
+
+// NormalizedName is a flag name that has been normalized according to rules
+// for the FlagSet (e.g. making '-' and '_' equivalent).
+type NormalizedName string
+
+// indexThreshold is the number of flags above which Lookup builds a map; at
+// or below it a scan of the flags is faster than hashing and allocates nothing.
+const indexThreshold = 8
+
+// A FlagSet represents a set of defined flags.
+type FlagSet struct {
+	// Usage is the function called when an error occurs while parsing flags.
+	// The field is a function (not a method) that may be changed to point to
+	// a custom error handler.
+	Usage func()
+
+	// SortFlags is used to indicate, if user wants to have sorted flags in
+	// help/usage messages.
+	SortFlags bool
+
+	// ParseErrorsAllowlist is used to configure an allowlist of errors
+	ParseErrorsAllowlist ParseErrorsAllowlist
+
+	// ParseErrorsWhitelist is used to configure an allowlist of errors.
+	//
+	// Deprecated: use [FlagSet.ParseErrorsAllowlist] instead.
+	ParseErrorsWhitelist ParseErrorsAllowlist
+
+	name          string
+	parsed        bool
+	formal        []*Flag          // definition order
+	index         map[string]*Flag // by name; nil until a Lookup needs it
+	sortedFormal  []*Flag
+	actual        []*Flag // set order, each flag once
+	sortedActual  []*Flag
+	args          []string // arguments after flags
+	argsLenAtDash int      // len(args) when a '--' was located when parsing, or -1 if no --
+	errorHandling ErrorHandling
+	output        io.Writer // nil means stderr; use Output() accessor
+	interspersed  bool      // allow interspersed option/non-option args
+
+	normalizeNameFunc func(f *FlagSet, name string) NormalizedName
+}
+
+// A Flag represents the state of a flag.
+type Flag struct {
+	Name                string              // name as it appears on command line
+	Shorthand           string              // one-letter abbreviated flag
+	Usage               string              // help message
+	Value               Value               // value as set
+	DefValue            string              // default value (as text); for usage message
+	Changed             bool                // If the user set the value (or if left to default)
+	NoOptDefVal         string              // default value (as text); if the flag is on the command line without any options
+	Deprecated          string              // If this flag is deprecated, this string is the new or now thing to use
+	Hidden              bool                // used by cobra.Command to allow flags to be hidden from help/usage text
+	ShorthandDeprecated string              // If the shorthand of this flag is deprecated, this string is the new or now thing to use
+	Annotations         map[string][]string // used by cobra.Command bash autocomple code
+}
+
+// Value is the interface to the dynamic value stored in a flag.
+// (The default value is represented as a string.)
+type Value interface {
+	String() string
+	Set(string) error
+	Type() string
+}
+
+// SliceValue is a secondary interface to all flags which hold a list
+// of values.  This allows full control over the value of list flags,
+// and avoids complicated marshalling and unmarshalling to csv.
+type SliceValue interface {
+	// Append adds the specified value to the end of the flag value list.
+	Append(string) error
+	// Replace will fully overwrite any data currently in the flag value list.
+	Replace([]string) error
+	// GetSlice returns the flag value list as an array of strings.
+	GetSlice() []string
+}
+
+// sortedByName returns a copy of flags ordered by name.
+func sortedByName(flags []*Flag) []*Flag {
+	out := make([]*Flag, len(flags))
+	copy(out, flags)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// NewFlagSet returns a new, empty flag set with the specified name,
+// error handling property and SortFlags set to true.
+func NewFlagSet(name string, errorHandling ErrorHandling) *FlagSet {
+	return &FlagSet{
+		name:          name,
+		errorHandling: errorHandling,
+		argsLenAtDash: -1,
+		interspersed:  true,
+		SortFlags:     true,
+	}
+}
+
+// Init sets the name and error handling property for a flag set.
+// By default, the zero FlagSet uses an empty name and the
+// ContinueOnError error handling policy.
+func (f *FlagSet) Init(name string, errorHandling ErrorHandling) {
+	f.name = name
+	f.errorHandling = errorHandling
+	f.argsLenAtDash = -1
+}
+
+// SetInterspersed sets whether to support interspersed option/non-option arguments.
+func (f *FlagSet) SetInterspersed(interspersed bool) {
+	f.interspersed = interspersed
+}
+
+// Name returns the name of the flag set.
+func (f *FlagSet) Name() string { return f.name }
+
+// Output returns the destination for usage and error messages. os.Stderr is returned if
+// output was not set or was set to nil.
+func (f *FlagSet) Output() io.Writer {
+	if f.output == nil {
+		return os.Stderr
+	}
+	return f.output
+}
+
+// SetOutput sets the destination for usage and error messages.
+// If output is nil, os.Stderr is used.
+func (f *FlagSet) SetOutput(output io.Writer) {
+	f.output = output
+}
+
+// SetNormalizeFunc allows you to add a function which can translate flag names.
+// Flags added to the FlagSet will be translated and then when anything tries to
+// look up the flag that will also be translated. So it would be possible to create
+// a flag named "getURL" and have it translated to "geturl".  A user could then pass
+// "--getUrl" which may also be translated to "geturl" and everything will work.
+func (f *FlagSet) SetNormalizeFunc(n func(f *FlagSet, name string) NormalizedName) {
+	f.normalizeNameFunc = n
+	f.sortedFormal = nil
+	f.sortedActual = nil
+	f.index = nil
+	for _, flag := range f.formal {
+		flag.Name = string(f.normalizeFlagName(flag.Name))
+	}
+}
+
+// GetNormalizeFunc returns the previously set NormalizeFunc of a function which
+// does no translation, if not set previously.
+func (f *FlagSet) GetNormalizeFunc() func(f *FlagSet, name string) NormalizedName {
+	if f.normalizeNameFunc != nil {
+		return f.normalizeNameFunc
+	}
+	return func(_ *FlagSet, name string) NormalizedName { return NormalizedName(name) }
+}
+
+func (f *FlagSet) normalizeFlagName(name string) NormalizedName {
+	if f.normalizeNameFunc == nil {
+		return NormalizedName(name)
+	}
+	return f.normalizeNameFunc(f, name)
+}
+
+// VisitAll visits the flags in lexicographical order or
+// in primordial order if f.SortFlags is false, calling fn for each.
+// It visits all flags, even those not set.
+func (f *FlagSet) VisitAll(fn func(*Flag)) {
+	visitOrdered(f.SortFlags, f.formal, &f.sortedFormal, fn)
+}
+
+// visitOrdered calls fn for each flag of list, in definition order or, when
+// sorted is set, in name order. *cache holds the name-ordered copy and is
+// rebuilt only when list has grown since; the empty list needs no copy
+// because a cache of the same (zero) length is already current.
+func visitOrdered(sorted bool, list []*Flag, cache *[]*Flag, fn func(*Flag)) {
+	if sorted {
+		if len(*cache) != len(list) {
+			*cache = sortedByName(list)
+		}
+		list = *cache
+	}
+	for _, flag := range list {
+		fn(flag)
+	}
+}
+
+// Visit visits the flags in lexicographical order or
+// in primordial order if f.SortFlags is false, calling fn for each.
+// It visits only those flags that have been set.
+func (f *FlagSet) Visit(fn func(*Flag)) {
+	visitOrdered(f.SortFlags, f.actual, &f.sortedActual, fn)
+}
+
+// HasFlags returns a bool to indicate if the FlagSet has any flags defined.
+func (f *FlagSet) HasFlags() bool { return len(f.formal) > 0 }
+
+// HasAvailableFlags returns a bool to indicate if the FlagSet has any flags
+// that are not hidden.
+func (f *FlagSet) HasAvailableFlags() bool {
+	for _, flag := range f.formal {
+		if !flag.Hidden {
+			return true
+		}
+	}
+	return false
+}
+
+// Lookup returns the Flag structure of the named flag, returning nil if none exists.
+func (f *FlagSet) Lookup(name string) *Flag {
+	return f.lookup(string(f.normalizeFlagName(name)))
+}
+
+// lookup finds a flag by its already normalized name.
+func (f *FlagSet) lookup(name string) *Flag {
+	if len(f.formal) <= indexThreshold {
+		for _, flag := range f.formal {
+			if flag.Name == name {
+				return flag
+			}
+		}
+		return nil
+	}
+	if f.index == nil {
+		f.index = make(map[string]*Flag, len(f.formal))
+		for _, flag := range f.formal {
+			f.index[flag.Name] = flag
+		}
+	}
+	return f.index[name]
+}
+
+// ShorthandLookup returns the Flag structure of the short handed flag,
+// returning nil if none exists.
+// It panics, if len(name) > 1.
+func (f *FlagSet) ShorthandLookup(name string) *Flag {
+	if name == "" {
+		return nil
+	}
+	if len(name) > 1 {
+		msg := fmt.Sprintf("can not look up shorthand which is more than one ASCII character: %q", name)
+		_, _ = fmt.Fprint(f.Output(), msg)
+		panic(msg)
+	}
+	return f.shorthand(name[0])
+}
+
+// shorthand finds the flag whose one-letter shorthand is c.
+func (f *FlagSet) shorthand(c byte) *Flag {
+	for _, flag := range f.formal {
+		if flag.Shorthand != "" && flag.Shorthand[0] == c {
+			return flag
+		}
+	}
+	return nil
+}
+
+// getFlagType looks the flag up and checks that its type is ftype; it returns
+// the flag's current value as text.
+func (f *FlagSet) getFlagType(name string, ftype string) (string, error) {
+	flag := f.Lookup(name)
+	if flag == nil {
+		return "", &NotExistError{name: name, kind: kindNotExist}
+	}
+	if flag.Value.Type() != ftype {
+		return "", fmt.Errorf("trying to get %s value of flag of type %s", ftype, flag.Value.Type())
+	}
+	return flag.Value.String(), nil
+}
+
+// ArgsLenAtDash will return the length of f.Args at the moment when a -- was
+// found during arg parsing. This allows your program to know which args were
+// before the -- and which came after.
+func (f *FlagSet) ArgsLenAtDash() int { return f.argsLenAtDash }
+
+// MarkDeprecated indicated that a flag is deprecated in your program. It will
+// continue to function but will not show up in help or usage messages. Using
+// this flag will also print the given usageMessage.
+func (f *FlagSet) MarkDeprecated(name string, usageMessage string) error {
+	flag := f.Lookup(name)
+	if flag == nil {
+		return &NotExistError{name: name, kind: kindNotExist}
+	}
+	if usageMessage == "" {
+		return fmt.Errorf("deprecated message for flag %q must be set", name)
+	}
+	flag.Deprecated = usageMessage
+	flag.Hidden = true
+	return nil
+}
+
+// MarkShorthandDeprecated will mark the shorthand of a flag deprecated in your
+// program. It will continue to function but will not show up in help or usage
+// messages. Using this flag will also print the given usageMessage.
+func (f *FlagSet) MarkShorthandDeprecated(name string, usageMessage string) error {
+	flag := f.Lookup(name)
+	if flag == nil {
+		return &NotExistError{name: name, kind: kindNotExist}
+	}
+	if usageMessage == "" {
+		return fmt.Errorf("deprecated message for flag %q must be set", name)
+	}
+	flag.ShorthandDeprecated = usageMessage
+	return nil
+}
+
+// MarkHidden sets a flag to 'hidden' in your program. It will continue to
+// function but will not show up in help or usage messages.
+func (f *FlagSet) MarkHidden(name string) error {
+	flag := f.Lookup(name)
+	if flag == nil {
+		return &NotExistError{name: name, kind: kindNotExist}
+	}
+	flag.Hidden = true
+	return nil
+}
+
+// Set sets the value of the named flag.
+func (f *FlagSet) Set(name, value string) error {
+	flag := f.Lookup(name)
+	if flag == nil {
+		return &NotExistError{name: name, kind: kindNoSuchFlag}
+	}
+
+	err := flag.Value.Set(value)
+	if err != nil {
+		return &InvalidValueError{flag: flag, value: value, cause: err}
+	}
+
+	if !flag.Changed {
+		f.markActual(flag)
+		flag.Changed = true
+	}
+
+	if flag.Deprecated != "" {
+		_, _ = fmt.Fprintf(f.Output(), "Flag --%s has been deprecated, %s\n", name, flag.Deprecated)
+	}
+	return nil
+}
+
+// markActual records flag as set, once.
+func (f *FlagSet) markActual(flag *Flag) {
+	for _, a := range f.actual {
+		if a == flag {
+			return
+		}
+	}
+	f.actual = append(f.actual, flag)
+}
+
+// SetAnnotation allows one to set arbitrary annotations on a flag in the FlagSet.
+// This is sometimes used by spf13/cobra programs which want to generate additional
+// bash completion information.
+func (f *FlagSet) SetAnnotation(name, key string, values []string) error {
+	flag := f.Lookup(name)
+	if flag == nil {
+		return &NotExistError{name: name, kind: kindNoSuchFlag}
+	}
+	if flag.Annotations == nil {
+		flag.Annotations = map[string][]string{}
+	}
+	flag.Annotations[key] = values
+	return nil
+}
+
+// Changed returns true if the flag was explicitly set during Parse() and false
+// otherwise
+func (f *FlagSet) Changed(name string) bool {
+	flag := f.Lookup(name)
+	// If a flag doesn't exist, it wasn't changed....
+	if flag == nil {
+		return false
+	}
+	return flag.Changed
+}
+
+// NFlag returns the number of flags that have been set.
+func (f *FlagSet) NFlag() int { return len(f.actual) }
+
+// Arg returns the i'th argument.  Arg(0) is the first remaining argument
+// after flags have been processed.
+func (f *FlagSet) Arg(i int) string {
+	if i < 0 || i >= len(f.args) {
+		return ""
+	}
+	return f.args[i]
+}
+
+// NArg is the number of arguments remaining after flags have been processed.
+func (f *FlagSet) NArg() int { return len(f.args) }
+
+// Args returns the non-flag arguments.
+func (f *FlagSet) Args() []string { return f.args }
+
+// Parsed reports whether f.Parse has been called.
+func (f *FlagSet) Parsed() bool { return f.parsed }
+
+// Var defines a flag with the specified name and usage string. The type and
+// value of the flag are represented by the first argument, of type Value, which
+// typically holds a user-defined implementation of Value. For instance, the
+// caller could create a flag that turns a comma-separated string into a slice
+// of strings by giving the slice the methods of Value; in particular, Set would
+// decompose the comma-separated string into the slice.
+func (f *FlagSet) Var(value Value, name string, usage string) {
+	f.VarP(value, name, "", usage)
+}
+
+// VarPF is like VarP, but returns the flag created
+func (f *FlagSet) VarPF(value Value, name, shorthand, usage string) *Flag {
+	// Remember the default value as a string; it won't change.
+	flag := &Flag{
+		Name:      name,
+		Shorthand: shorthand,
+		Usage:     usage,
+		Value:     value,
+		DefValue:  value.String(),
+	}
+	f.AddFlag(flag)
+	return flag
+}
+
+// VarP is like Var, but accepts a shorthand letter that can be used after a single dash.
+func (f *FlagSet) VarP(value Value, name, shorthand, usage string) {
+	f.VarPF(value, name, shorthand, usage)
+}
+
+// AddFlag will add the flag to the FlagSet
+func (f *FlagSet) AddFlag(flag *Flag) {
+	normalizedFlagName := f.normalizeFlagName(flag.Name)
+
+	if f.lookup(string(normalizedFlagName)) != nil {
+		msg := fmt.Sprintf("%s flag redefined: %s", f.name, flag.Name)
+		_, _ = fmt.Fprintln(f.Output(), msg)
+		panic(msg) // Happens only if flags are declared with identical names
+	}
+
+	flag.Name = string(normalizedFlagName)
+	if flag.NoOptDefVal == "" && isNoOptBoolValue(flag.Value) {
+		flag.NoOptDefVal = "true"
+	}
+
+	if len(flag.Shorthand) > 1 {
+		f.formalAppend(flag)
+		msg := fmt.Sprintf("%q shorthand is more than one ASCII character", flag.Shorthand)
+		_, _ = fmt.Fprint(f.Output(), msg)
+		panic(msg)
+	}
+	if flag.Shorthand != "" {
+		c := flag.Shorthand[0]
+		if used := f.shorthand(c); used != nil {
+			f.formalAppend(flag)
+			msg := fmt.Sprintf("unable to redefine %q shorthand in %q flagset: it's already used for %q flag", c, f.name, used.Name)
+			_, _ = fmt.Fprint(f.Output(), msg)
+			panic(msg)
+		}
+	}
+	f.formalAppend(flag)
+}
+
+// formalAppend stores flag in definition order (and in the index if built).
+func (f *FlagSet) formalAppend(flag *Flag) {
+	f.formal = append(f.formal, flag)
+	if f.index != nil {
+		f.index[flag.Name] = flag
+	}
+}
+
+// AddFlagSet adds one FlagSet to another. If a flag is already present in f
+// the flag from newSet will be ignored.
+func (f *FlagSet) AddFlagSet(newSet *FlagSet) {
+	if newSet == nil {
+		return
+	}
+	newSet.VisitAll(func(flag *Flag) {
+		if f.Lookup(flag.Name) == nil {
+			f.AddFlag(flag)
+		}
+	})
+}
+
+// isGotestShorthandFlag reports a "-test.xxx" argument, which belongs to go test.
+func isGotestShorthandFlag(flag string) bool {
+	return strings.HasPrefix(flag, "test.")
+}
