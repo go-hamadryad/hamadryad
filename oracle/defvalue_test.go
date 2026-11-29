@@ -60,7 +60,9 @@ var dimpls = []dimpl{
 				String() string
 				Set(string) error
 				Type() string
-			}, n string) { fs.Var(v, n, "text flag") },
+			}, n string) {
+				fs.Var(v, n, "text flag")
+			},
 			func(n string) string { return fs.Lookup(n).DefValue },
 			fs.FlagUsages, fs.Parse}
 	}},
@@ -72,7 +74,9 @@ var dimpls = []dimpl{
 				String() string
 				Set(string) error
 				Type() string
-			}, n string) { fs.Var(v, n, "text flag") },
+			}, n string) {
+				fs.Var(v, n, "text flag")
+			},
 			func(n string) string { return fs.Lookup(n).DefValue },
 			fs.FlagUsages, fs.Parse}
 	}},
