@@ -33,6 +33,58 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  # tools/clistart is its own module (it depends on spf13/cobra on purpose: the
+  # census reads cobra's types and the probes are the baseline).
+  tools:
+    name: tools/clistart build + vet + test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/clistart
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: tools/clistart/go.sum
+      - run: go version
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+
+  # The baseline every later number is read against: the fwimg#41 protocol
+  # (static binaries, CGO_ENABLED=0, one core, interleaved rounds, medians) on
+  # the four probe programs. Nothing here gates on a threshold; it records.
+  startup-baseline:
+    name: start-up baseline (spf13 cobra, pflag, std flag)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: tools/clistart/go.sum
+      - run: go version
+      - name: build probes
+        working-directory: tools/clistart
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p ../../out
+          for p in empty stdflag pflagonly cobra; do go build -o ../../out/$p ./probes/$p; done
+          go build -o ../../out/startbench ./cmd/startbench
+      - name: measure (one core, 400 interleaved rounds, twice)
+        env:
+          GOMAXPROCS: "1"
+        run: |
+          for run in 1 2; do
+            taskset -c 0 out/startbench --rounds 400 --summary "$GITHUB_STEP_SUMMARY" \
+              empty="out/empty" stdflag="out/stdflag -d" pflagonly="out/pflagonly -d" \
+              cobra="out/cobra -d" cobra-version="out/cobra --version" cobra-help="out/cobra --help"
+          done
+
   # A daily clock as well as push: an advisory does not wait for a push, and a
   # quiet repository needs the scan most.
   govulncheck:
