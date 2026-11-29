@@ -27,12 +27,15 @@ whose command tree is pre-built at compile time into static tables.**
 - **One deliberate difference:** `stringToInt` and `stringToInt64` print their
   pairs in sorted key order, where upstream prints them in random map order (one
   pair prints the same).
-- **`Flag.DefValue` is formatted at first use, not at registration.** Registration
-  allocates less (`Int` 5 to 4, `StringSlice` 8 to 6, `IntSlice` 9 to 6,
-  `StringToString` 12 to 8; `testing.AllocsPerRun`, pinned in `TestAllocsRegistration`).
-  The default text is the value's text at first `Lookup`, `VisitAll`, `Set` or
-  `Parse`, so write to a flag's variable only after defining it, and give two flags
-  two variables.
+- **`Flag.DefValue` of the scalar types is formatted at first use, with no visible
+  difference.** The flag keeps the default value the definer gave, typed, and
+  formats it at the first `Lookup`, `VisitAll`, `Set` or `Parse`: the text is the one
+  upstream shows in every case, including a variable written through its pointer
+  before help is printed, and two flags sharing one variable. Registration of a
+  scalar flag allocates less (`Int` 5 to 4; `testing.AllocsPerRun`, pinned in
+  `TestAllocsRegistration`). Slices, maps and custom `Value`s are formatted at
+  definition, as upstream does, because their text can depend on state the caller
+  writes.
 - **`oracle/`**, a separate module holding upstream pflag v1.1.0 verbatim as a
   test-only oracle: the same argument vectors run through upstream and through this
   port, and the getters, values, errors and usage text are compared.

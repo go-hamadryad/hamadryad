@@ -13,6 +13,10 @@ import (
 //
 //	empty 1, String 4, Bool 4, Int 5, Int64 5, Float64 5, Duration 5,
 //	StringSlice 8, IntSlice 9, StringToString 12
+//
+// Scalars keep the saving (the default is held typed in the Flag and formatted
+// at first read); slices and maps are formatted at definition again, as before,
+// because the caller can write into their backing store.
 const (
 	baseAllocs           = 1
 	stringAllocs         = 4
@@ -21,9 +25,9 @@ const (
 	int64Allocs          = 4
 	floatAllocs          = 4
 	durationAllocs       = 4
-	stringSliceAllocs    = 6
-	intSliceAllocs       = 6
-	stringToStringAllocs = 8
+	stringSliceAllocs    = 8
+	intSliceAllocs       = 9
+	stringToStringAllocs = 12
 )
 
 func TestAllocsRegistration(t *testing.T) {
@@ -68,9 +72,17 @@ func TestDefValueIsLazyButExact(t *testing.T) {
 	_, _, _, _, _, _, _ = i, s, l, m, d, b, c
 
 	// nothing was formatted at definition
+	// (scalars only: a slice or a map shares its backing store with the
+	// caller, who may write into it, so its text is taken at definition)
 	for _, fl := range fs.formal {
-		if fl.DefValue != "" || !fl.defPending {
-			t.Fatalf("%s formatted its default at registration: %q pending=%v", fl.Name, fl.DefValue, fl.defPending)
+		if fl.Name == "l" || fl.Name == "m" {
+			if fl.DefValue == "" || fl.defKind != defNone {
+				t.Fatalf("%s did not format its default at registration: %q kind=%v", fl.Name, fl.DefValue, fl.defKind)
+			}
+			continue
+		}
+		if fl.DefValue != "" || fl.defKind == defNone {
+			t.Fatalf("%s formatted its default at registration: %q kind=%v", fl.Name, fl.DefValue, fl.defKind)
 		}
 	}
 	// the flag set up: read through every accessor kind, each on its own set
@@ -141,13 +153,71 @@ func TestDefValueIsLazyButExact(t *testing.T) {
 	fv := quiet()
 	n := 5
 	flag := fv.VarPF(newIntValue(7, &n), "n", "", "")
-	if flag.DefValue != "7" || flag.defPending {
-		t.Errorf("VarPF flag: %q pending=%v", flag.DefValue, flag.defPending)
+	if flag.DefValue != "7" || flag.defKind != defNone {
+		t.Errorf("VarPF flag: %q kind=%v", flag.DefValue, flag.defKind)
 	}
 	// a flag built by hand keeps the text it was given
 	fh := quiet()
 	fh.AddFlag(&Flag{Name: "h", Value: newIntValue(3, &n), DefValue: "given"})
 	if got := fh.Lookup("h").DefValue; got != "given" {
 		t.Errorf("hand-built flag DefValue = %q", got)
+	}
+}
+
+// every scalar kind keeps the text its Value gave at definition, whatever is
+// written to the variable afterwards, at the extremes of its range.
+func TestDefValueEveryScalarKind(t *testing.T) {
+	fs := quiet()
+	var (
+		s   string
+		bt  bool
+		bf  bool
+		i   int
+		i8  int8
+		i16 int16
+		i32 int32
+		i64 int64
+		u   uint
+		u8  uint8
+		u16 uint16
+		u32 uint32
+		u64 uint64
+		f32 float32
+		f64 float64
+		d   time.Duration
+		c   int
+	)
+	fs.StringVar(&s, "s", "a b", "")
+	fs.BoolVar(&bt, "bt", true, "")
+	fs.BoolVar(&bf, "bf", false, "")
+	fs.IntVar(&i, "i", -123456789, "")
+	fs.Int8Var(&i8, "i8", -128, "")
+	fs.Int16Var(&i16, "i16", -32768, "")
+	fs.Int32Var(&i32, "i32", -2147483648, "")
+	fs.Int64Var(&i64, "i64", -9223372036854775808, "")
+	fs.UintVar(&u, "u", 18446744073709551615, "")
+	fs.Uint8Var(&u8, "u8", 255, "")
+	fs.Uint16Var(&u16, "u16", 65535, "")
+	fs.Uint32Var(&u32, "u32", 4294967295, "")
+	fs.Uint64Var(&u64, "u64", 18446744073709551615, "")
+	fs.Float32Var(&f32, "f32", 0.1, "")
+	fs.Float64Var(&f64, "f64", -0.1, "")
+	fs.DurationVar(&d, "d", -90*time.Minute, "")
+	fs.CountVar(&c, "c", "")
+	s, bt, bf, i, i8, i16, i32, i64 = "z", false, true, 1, 1, 1, 1, 1
+	u, u8, u16, u32, u64, f32, f64, d, c = 1, 1, 1, 1, 1, 7, 7, 1, 1
+	want := map[string]string{
+		"s": "a b", "bt": "true", "bf": "false", "i": "-123456789", "i8": "-128", "i16": "-32768",
+		"i32": "-2147483648", "i64": "-9223372036854775808", "u": "18446744073709551615", "u8": "255",
+		"u16": "65535", "u32": "4294967295", "u64": "18446744073709551615", "f32": "0.1", "f64": "-0.1",
+		"d": "-1h30m0s", "c": "0",
+	}
+	if len(want) != 17 {
+		t.Fatalf("table has %d rows", len(want))
+	}
+	for name, w := range want {
+		if got := fs.Lookup(name).DefValue; got != w {
+			t.Errorf("%s DefValue = %q, want %q", name, got, w)
+		}
 	}
 }
