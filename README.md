@@ -3,14 +3,44 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: design](https://img.shields.io/badge/status-design-orange.svg)](https://go-hamadryad.github.io/docs/status/)
+[![status: v0.1.0 pflag](https://img.shields.io/badge/status-v0.1.0%20pflag-orange.svg)](https://go-hamadryad.github.io/docs/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
 
-> **Status: design.** There is no library code yet: this repository holds a
-> README, the licence, a CI skeleton and a `doc.go`. What follows is the intent,
-> not features that exist.
+> **Status: v0.1.0 ships the flag layer only.** The cobra core (commands, the
+> compile-time tree) does not exist yet. What is built is `pflag`, the flag library
+> cobra stands on, as a substitute for spf13/pflag. The rest of this page is the
+> intent, not features that exist.
+
+## What v0.1.0 contains
+
+- **`github.com/go-hamadryad/hamadryad/pflag`**, a port of
+  [spf13/pflag v1.1.0](https://github.com/spf13/pflag/tree/v1.1.0): `FlagSet`,
+  `Flag`, `Value`, parsing, usage output, `NormalizedName`, and these flag types:
+  bool, string, int, count, duration, `func`/`boolfunc`, string slices and arrays,
+  int8 to int64, uint to uint64, float32 and float64, slices of int, int32, int64,
+  uint, float32, float64, duration and bool, and the maps `stringToInt`,
+  `stringToInt64` and `stringToString`.
+- **Not in it:** the IP, text and bytes types, and the package-level `CommandLine`
+  functions (`pflag.String(...)` and the like). Use a `FlagSet`.
+- **One deliberate difference:** `stringToInt` and `stringToInt64` print their
+  pairs in sorted key order, where upstream prints them in random map order (one
+  pair prints the same).
+- **`Flag.DefValue` is formatted at first use, not at registration.** Registration
+  allocates less (`Int` 5 to 4, `StringSlice` 8 to 6, `IntSlice` 9 to 6,
+  `StringToString` 12 to 8; `testing.AllocsPerRun`, pinned in `TestAllocsRegistration`).
+  The default text is the value's text at first `Lookup`, `VisitAll`, `Set` or
+  `Parse`, so write to a flag's variable only after defining it, and give two flags
+  two variables.
+- **`oracle/`**, a separate module holding upstream pflag v1.1.0 verbatim as a
+  test-only oracle: the same argument vectors run through upstream and through this
+  port, and the getters, values, errors and usage text are compared.
+- **`tools/clistart`**, the start-up harness and the `apiuse` census of cobra and
+  pflag symbol use.
+
+No start-up speed-up is claimed by v0.1.0: the start-up measurement is still to be
+taken from CI baseline runs.
 
 ## The idea
 
