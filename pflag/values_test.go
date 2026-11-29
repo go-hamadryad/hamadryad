@@ -368,8 +368,8 @@ func TestCSVHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStrings(t, "readAsCSV", got, "a", "b,c", "d")
-	if s, err := writeAsCSV([]string{"a", "b,c", `d"e`}); err != nil || s != `a,"b,c","d""e"` {
-		t.Errorf("writeAsCSV = %q, %v", s, err)
+	if s := writeAsCSV([]string{"a", "b,c", `d"e`}); s != `a,"b,c","d""e"` {
+		t.Errorf("writeAsCSV = %q", s)
 	}
 	got, err = sliceFromString("[]")
 	if err != nil || got == nil || len(got) != 0 {

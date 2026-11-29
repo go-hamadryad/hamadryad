@@ -1,9 +1,10 @@
 package pflag
 
 import (
-	"bytes"
 	"encoding/csv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 func readAsCSV(val string) ([]string, error) {
@@ -13,15 +14,42 @@ func readAsCSV(val string) ([]string, error) {
 	return csv.NewReader(strings.NewReader(val)).Read()
 }
 
-func writeAsCSV(vals []string) (string, error) {
-	b := &bytes.Buffer{}
-	w := csv.NewWriter(b)
-	err := w.Write(vals)
-	if err != nil {
-		return "", err
+// writeAsCSV encodes vals as one CSV record, byte for byte what
+// encoding/csv.Writer produces with the default comma, without its
+// buffer, its error path or its allocations for plain fields.
+func writeAsCSV(vals []string) string {
+	var b strings.Builder
+	for i, v := range vals {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if !csvFieldNeedsQuotes(v) {
+			b.WriteString(v)
+			continue
+		}
+		b.WriteByte('"')
+		for j := 0; j < len(v); j++ {
+			if v[j] == '"' {
+				b.WriteByte('"')
+			}
+			b.WriteByte(v[j])
+		}
+		b.WriteByte('"')
 	}
-	w.Flush()
-	return strings.TrimSuffix(b.String(), "\n"), nil
+	return b.String()
+}
+
+// csvFieldNeedsQuotes mirrors encoding/csv: a field is quoted when it holds a
+// comma, a quote or a line break, starts with a space, or is the literal \. .
+func csvFieldNeedsQuotes(field string) bool {
+	if field == `\.` {
+		return true
+	}
+	if strings.ContainsAny(field, ",\"\r\n") {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(field)
+	return unicode.IsSpace(r)
 }
 
 // sliceFromString decodes the "[a,b]" text a slice Value prints.
@@ -64,8 +92,7 @@ func (s *stringSliceValue) Set(val string) error {
 func (s *stringSliceValue) Type() string { return "stringSlice" }
 
 func (s *stringSliceValue) String() string {
-	str, _ := writeAsCSV(*s.value)
-	return "[" + str + "]"
+	return "[" + writeAsCSV(*s.value) + "]"
 }
 
 func (s *stringSliceValue) Append(val string) error {
@@ -167,8 +194,7 @@ func (s *stringArrayValue) GetSlice() []string {
 func (s *stringArrayValue) Type() string { return "stringArray" }
 
 func (s *stringArrayValue) String() string {
-	str, _ := writeAsCSV(*s.value)
-	return "[" + str + "]"
+	return "[" + writeAsCSV(*s.value) + "]"
 }
 
 // GetStringArray return the []string value of a flag with the given name
