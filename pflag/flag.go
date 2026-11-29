@@ -16,9 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrHelp is the error returned if the flag -help is invoked but no such flag is defined.
@@ -126,19 +129,94 @@ type Flag struct {
 	ShorthandDeprecated string              // If the shorthand of this flag is deprecated, this string is the new or now thing to use
 	Annotations         map[string][]string // used by cobra.Command bash autocomple code
 
-	// defPending is set by a definer that has not yet formatted DefValue.
-	// Every path that hands the Flag to a caller, or that lets the Value
-	// change, goes through resolveDefault first.
-	defPending bool
+	// The default as the definer received it, typed and not yet formatted
+	// (defKind != defNone). Every path that hands the Flag to a caller, or
+	// that lets the Value change, goes through resolveDefault first. It is
+	// kept apart from the variable the Value points to, which a caller may
+	// write, or share between flags, before the text is first read.
+	defKind uint8
+	defBits uint64 // signed and unsigned integers, bool, durations, floats
+	defStr  string // string flags
 }
 
-// resolveDefault formats DefValue from the Value, once. It is called before
-// the Value can move away from its default.
-func (flag *Flag) resolveDefault() *Flag {
-	if flag.defPending {
+// Default kinds: how defBits/defStr are turned into DefValue text.
+const (
+	defNone uint8 = iota
+	defString
+	defBool
+	defSigned
+	defUnsigned
+	defFloat32
+	defFloat64
+	defDuration
+)
+
+// captureDefault records the default of a scalar Value (the variable holds it
+// at the moment of definition, as upstream formats it then). Any other Value,
+// whose String can depend on state this package cannot see, is formatted now.
+func (flag *Flag) captureDefault() {
+	switch v := flag.Value.(type) {
+	case *stringValue:
+		flag.defKind, flag.defStr = defString, string(*v)
+	case *boolValue:
+		flag.defKind = defBool
+		if *v {
+			flag.defBits = 1
+		}
+	case *intValue:
+		flag.defKind, flag.defBits = defSigned, uint64(*v)
+	case *countValue:
+		flag.defKind, flag.defBits = defSigned, uint64(*v)
+	case *int8Value:
+		flag.defKind, flag.defBits = defSigned, uint64(*v)
+	case *int16Value:
+		flag.defKind, flag.defBits = defSigned, uint64(*v)
+	case *int32Value:
+		flag.defKind, flag.defBits = defSigned, uint64(*v)
+	case *int64Value:
+		flag.defKind, flag.defBits = defSigned, uint64(*v)
+	case *uintValue:
+		flag.defKind, flag.defBits = defUnsigned, uint64(*v)
+	case *uint8Value:
+		flag.defKind, flag.defBits = defUnsigned, uint64(*v)
+	case *uint16Value:
+		flag.defKind, flag.defBits = defUnsigned, uint64(*v)
+	case *uint32Value:
+		flag.defKind, flag.defBits = defUnsigned, uint64(*v)
+	case *uint64Value:
+		flag.defKind, flag.defBits = defUnsigned, uint64(*v)
+	case *float32Value:
+		flag.defKind, flag.defBits = defFloat32, math.Float64bits(float64(*v))
+	case *float64Value:
+		flag.defKind, flag.defBits = defFloat64, math.Float64bits(float64(*v))
+	case *durationValue:
+		flag.defKind, flag.defBits = defDuration, uint64(*v)
+	default:
 		flag.DefValue = flag.Value.String()
-		flag.defPending = false
 	}
+}
+
+// resolveDefault formats DefValue from the captured default, once.
+func (flag *Flag) resolveDefault() *Flag {
+	switch flag.defKind {
+	case defNone:
+		return flag
+	case defString:
+		flag.DefValue = flag.defStr
+	case defBool:
+		flag.DefValue = strconv.FormatBool(flag.defBits != 0)
+	case defSigned:
+		flag.DefValue = strconv.FormatInt(int64(flag.defBits), 10)
+	case defUnsigned:
+		flag.DefValue = strconv.FormatUint(flag.defBits, 10)
+	case defFloat32:
+		flag.DefValue = strconv.FormatFloat(math.Float64frombits(flag.defBits), 'g', -1, 32)
+	case defFloat64:
+		flag.DefValue = strconv.FormatFloat(math.Float64frombits(flag.defBits), 'g', -1, 64)
+	case defDuration:
+		flag.DefValue = time.Duration(flag.defBits).String()
+	}
+	flag.defKind, flag.defBits, flag.defStr = defNone, 0, ""
 	return flag
 }
 
@@ -516,12 +594,12 @@ func (f *FlagSet) VarP(value Value, name, shorthand, usage string) {
 // change afterwards).
 func (f *FlagSet) varP(value Value, name, shorthand, usage string) *Flag {
 	flag := &Flag{
-		Name:       name,
-		Shorthand:  shorthand,
-		Usage:      usage,
-		Value:      value,
-		defPending: true,
+		Name:      name,
+		Shorthand: shorthand,
+		Usage:     usage,
+		Value:     value,
 	}
+	flag.captureDefault()
 	f.AddFlag(flag)
 	return flag
 }
