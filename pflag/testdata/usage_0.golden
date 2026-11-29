@@ -1,0 +1,12 @@
+      --arr stringArray        arrays of strings that is a long text so as to need wrapping to be tested properly ok
+      --bf                     a func
+      --count int              how many (default 3)
+      --fn value               a func
+  -l, --level count            level
+  -n, --name who               the who to greet (default "joe")
+      --opt string[="dflt"]    optional
+      --tags strings           tags
+                               second line (default [a,b])
+  -v, --verbose[=true|false]   be loud
+      --wait duration           (default 1s)
+      --yes[=true|false]       yes (default true)
