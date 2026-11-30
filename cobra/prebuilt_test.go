@@ -2,6 +2,8 @@ package cobra
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -294,6 +296,21 @@ type unstableType struct{ n *int }
 func (unstableType) String() string   { return "" }
 func (unstableType) Set(string) error { return nil }
 func (u unstableType) Type() string   { *u.n++; return "t" + strconv.Itoa(*u.n) }
+
+func TestGenerateReportsAFailingRender(t *testing.T) {
+	oldHelp, oldUsage := renderHelp, renderUsage
+	defer func() { renderHelp, renderUsage = oldHelp, oldUsage }()
+	boom := errors.New("boom")
+	renderHelp = func(io.Writer, interface{}) error { return boom }
+	if _, err := GeneratePrebuilt(treeFor(nil)); !errors.Is(err, boom) {
+		t.Fatalf("help render: %v", err)
+	}
+	renderHelp = oldHelp
+	renderUsage = func(io.Writer, interface{}) error { return boom }
+	if _, err := GeneratePrebuilt(treeFor(nil)); !errors.Is(err, boom) {
+		t.Fatalf("usage render: %v", err)
+	}
+}
 
 // Tables are never made from a command whose signature moves while it renders.
 func TestGenerateRefusesAnUnstableSignature(t *testing.T) {

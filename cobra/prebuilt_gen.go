@@ -52,10 +52,10 @@ func GeneratePrebuilt(newRoot func() *Command) (*Prebuilt, error) {
 			continue // not rendered by the default help function
 		}
 		var help, usage bytes.Buffer
-		if err := defaultHelpFunc(&help, c); err != nil {
+		if err := renderHelp(&help, c); err != nil {
 			return nil, err
 		}
-		if err := defaultUsageFunc(&usage, c); err != nil {
+		if err := renderUsage(&usage, c); err != nil {
 			return nil, err
 		}
 		if again := r.sigs[path]; again != sig {
@@ -65,6 +65,15 @@ func GeneratePrebuilt(newRoot func() *Command) (*Prebuilt, error) {
 	}
 	return p, nil
 }
+
+// renderHelp and renderUsage are the default functions GeneratePrebuilt renders
+// with; a test replaces them to force the error a failing render would report,
+// which no command of a running tree provokes (a template error exits the
+// process before generation reaches the direct call).
+var (
+	renderHelp  = defaultHelpFunc
+	renderUsage = defaultUsageFunc
+)
 
 // VerifyPrebuilt is the equality oracle: it reports every way in which the
 // tables p differ from what newRoot's tree renders live, with the tables
