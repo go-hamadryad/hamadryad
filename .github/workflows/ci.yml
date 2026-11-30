@@ -198,7 +198,7 @@ jobs:
               grep -E 'spf13|ALLOCS' out/$v.modules.txt out/$v.allocs.txt || true
               echo '```'
             done
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: measure (one core, 400 interleaved rounds, twice)
         env:
           GOMAXPROCS: "1"
