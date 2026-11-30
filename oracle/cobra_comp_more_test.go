@@ -60,6 +60,11 @@ func init() {
 		}, [][]string{argv("completion"), argv("completion", "bash"), argv("--help"), argv("__complete", ""), argv("comp")}},
 		scn{"comp-eqsuffix", compTree(), [][]string{argv("__complete", "--color", "eqone"), argv("__complete", "--color", "eqtwo"), argv("__complete", "--color", "eqmix"),
 			argv("__complete", "--level", "eqone"), argv("__complete", "va", "--sflag", "eqone")}},
+		// A flag whose name ends in "=" is accepted by both pflags; its lone
+		// name completion ends in "=", which asks the shell for no space.
+		scn{"comp-eqname", func() *cspec {
+			return &cspec{use: "app", short: "eq name", hooks: "R", flags: []cflag{{kind: "string", name: "eq="}}}
+		}, [][]string{argv("__complete", "--eq"), argv("__complete", "--"), argv("__complete", "--eq=")}},
 		scn{"comp-hiddenrequired", func() *cspec {
 			t := compTree()()
 			t.flags = append(t.flags, cflag{kind: "string", name: "hreq", hidden: true, required: true}, cflag{kind: "string", name: "dreq", deprecated: "old", required: true},
