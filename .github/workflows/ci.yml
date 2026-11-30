@@ -163,8 +163,16 @@ jobs:
           go build -o ../../out/shimgen ./cmd/shimgen
           go build -o ../../out/empty ./probes/empty
           cp ../../go.mod ../../out/sample.txt
+      # v0.3.0 (the previous slice) as a third reference: a gain of this slice
+      # is read against it, not only against upstream cobra.
+      - uses: actions/checkout@v7
+        with:
+          ref: 58005d0e240e379c1f8483f05de64a58a393e743
+          path: base03
       - name: write the shim modules
-        run: out/shimgen --src . --out out/shim
+        run: |
+          out/shimgen --src . --out out/shim
+          out/shimgen --src base03 --out out/shim03
       # -buildvcs=false: a binary that stamps its VCS state can take a different
       # path at start-up depending on whether the tree was edited (replystamp
       # compares itself with the head over the network when it is "clean").
@@ -192,13 +200,23 @@ jobs:
           go build -buildvcs=false -ldflags=-buildid=aa -o ../out/hamadryad2 ${{ matrix.pkg }}
           go version -m ../out/hamadryad > ../out/hamadryad.modules.txt
           go test -count=1 -v -run '^TestHamadryadAllocs$' ${{ matrix.pkg }} > ../out/hamadryad.allocs.txt
-      # Pre-built tables, lz4c ONLY (the pilot repository is not written to: the
-      # generated files live in the throwaway checkout). `hamadryad gen` renders
-      # the help and usage from the CLI's own RootCmd() and runs the generated
-      # equality test; the tests of the package then run WITH the tables
-      # (-tags hamadryad), and two binaries are built from them for the A/A pair.
-      - name: generate the pre-built tables and build with them (lz4c only)
-        if: matrix.name == 'lz4c'
+          # The same sources against v0.3.0, for the slice-over-slice reading.
+          go mod edit \
+            -replace github.com/spf13/cobra=$GITHUB_WORKSPACE/out/shim03/cobra \
+            -replace github.com/spf13/pflag=$GITHUB_WORKSPACE/out/shim03/pflag
+          go build -buildvcs=false -o ../out/hama03 ${{ matrix.pkg }}
+          go test -count=1 -v -run '^TestHamadryadAllocs$' ${{ matrix.pkg }} > ../out/hama03.allocs.txt
+          go version -m ../out/hama03 > ../out/hama03.modules.txt
+          go mod edit \
+            -replace github.com/spf13/cobra=$GITHUB_WORKSPACE/out/shim/cobra \
+            -replace github.com/spf13/pflag=$GITHUB_WORKSPACE/out/shim/pflag
+      # Pre-built tables, every pilot (the pilot repository is not written to:
+      # the generated files live in the throwaway checkout). `hamadryad gen`
+      # renders the help and usage from the CLI's own RootCmd() and runs the
+      # generated equality test; the tests of the package then run WITH the
+      # tables (-tags hamadryad), and two binaries are built from them for the
+      # A/A pair.
+      - name: generate the pre-built tables and build with them
         env:
           CGO_ENABLED: "0"
         run: |
@@ -215,46 +233,30 @@ jobs:
         run: |
           {
             echo "### ${{ matrix.name }}: modules and allocations"
-            for v in cobra hamadryad $([ -f out/prebuilt.allocs.txt ] && echo prebuilt); do
+            for v in cobra hama03 hamadryad $([ -f out/prebuilt.allocs.txt ] && echo prebuilt); do
               echo "#### $v"
               echo '```'
               grep -E 'spf13|ALLOCS' out/$v.modules.txt out/$v.allocs.txt || true
               echo '```'
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      # lz4c: the same cells plus the pre-built binary and its A/A twin. A cell
-      # of prebuilt slower than hamadryad beyond the gap between a binary and
-      # its rebuild (cobra vs cobra2, hamadryad vs hamadryad2, prebuilt vs
+      # The same cells plus the pre-built binary and its A/A twin. A cell of
+      # prebuilt slower than hamadryad beyond the gap between a binary and its
+      # rebuild (cobra vs cobra2, hamadryad vs hamadryad2, prebuilt vs
       # prebuilt2) is a defect.
-      - name: measure with pre-built tables (lz4c only; one core, 400 interleaved rounds, twice)
-        if: matrix.name == 'lz4c'
+      - name: measure (one core, 400 interleaved rounds, twice)
         env:
           GOMAXPROCS: "1"
         run: |
           for run in 1 2; do
             taskset -c 0 out/startbench --rounds 400 --summary "$GITHUB_STEP_SUMMARY" \
               empty="out/empty" \
-              cobra-version="out/cobra --version" hamadryad-version="out/hamadryad --version" prebuilt-version="out/prebuilt --version" \
-              cobra-help="out/cobra --help" hamadryad-help="out/hamadryad --help" prebuilt-help="out/prebuilt --help" \
-              cobra-sub="out/cobra ${{ matrix.sub }}" hamadryad-sub="out/hamadryad ${{ matrix.sub }}" prebuilt-sub="out/prebuilt ${{ matrix.sub }}" \
+              cobra-version="out/cobra --version" hama03-version="out/hama03 --version" hamadryad-version="out/hamadryad --version" prebuilt-version="out/prebuilt --version" \
+              cobra-help="out/cobra --help" hama03-help="out/hama03 --help" hamadryad-help="out/hamadryad --help" prebuilt-help="out/prebuilt --help" \
+              cobra-sub="out/cobra ${{ matrix.sub }}" hama03-sub="out/hama03 ${{ matrix.sub }}" hamadryad-sub="out/hamadryad ${{ matrix.sub }}" prebuilt-sub="out/prebuilt ${{ matrix.sub }}" \
               cobra2-version="out/cobra2 --version" hamadryad2-version="out/hamadryad2 --version" prebuilt2-version="out/prebuilt2 --version" \
               cobra2-help="out/cobra2 --help" hamadryad2-help="out/hamadryad2 --help" prebuilt2-help="out/prebuilt2 --help" \
               cobra2-sub="out/cobra2 ${{ matrix.sub }}" hamadryad2-sub="out/hamadryad2 ${{ matrix.sub }}" prebuilt2-sub="out/prebuilt2 ${{ matrix.sub }}"
-          done
-      - name: measure (one core, 400 interleaved rounds, twice)
-        if: matrix.name != 'lz4c'
-        env:
-          GOMAXPROCS: "1"
-        run: |
-          for run in 1 2; do
-            taskset -c 0 out/startbench --rounds 400 --summary "$GITHUB_STEP_SUMMARY" \
-              empty="out/empty" \
-              cobra-version="out/cobra --version" hamadryad-version="out/hamadryad --version" \
-              cobra-help="out/cobra --help" hamadryad-help="out/hamadryad --help" \
-              cobra-sub="out/cobra ${{ matrix.sub }}" hamadryad-sub="out/hamadryad ${{ matrix.sub }}" \
-              cobra2-version="out/cobra2 --version" hamadryad2-version="out/hamadryad2 --version" \
-              cobra2-help="out/cobra2 --help" hamadryad2-help="out/hamadryad2 --help" \
-              cobra2-sub="out/cobra2 ${{ matrix.sub }}" hamadryad2-sub="out/hamadryad2 ${{ matrix.sub }}"
           done
 
   # A daily clock as well as push: an advisory does not wait for a push, and a
