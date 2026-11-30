@@ -2,6 +2,7 @@ package cobra
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -283,5 +284,22 @@ func TestGenerateRefusesANondeterministicTree(t *testing.T) {
 	}
 	if _, err := GeneratePrebuilt(tree); err == nil || !strings.Contains(err.Error(), "deterministic") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// unstableType is a flag value whose Type changes on every call, so the
+// signature of a command that carries it differs from one render to the next.
+type unstableType struct{ n *int }
+
+func (unstableType) String() string   { return "" }
+func (unstableType) Set(string) error { return nil }
+func (u unstableType) Type() string   { *u.n++; return "t" + strconv.Itoa(*u.n) }
+
+// Tables are never made from a command whose signature moves while it renders.
+func TestGenerateRefusesAnUnstableSignature(t *testing.T) {
+	n := 0
+	tree := treeFor(func(_, sub *Command) { sub.Flags().Var(unstableType{&n}, "u", "unstable") })
+	if p, err := GeneratePrebuilt(tree); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("%v (%v)", err, p)
 	}
 }

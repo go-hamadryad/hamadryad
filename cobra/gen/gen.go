@@ -31,6 +31,10 @@ const CobraPath = "github.com/spf13/cobra"
 // TestFile is the name of the generated test file.
 const TestFile = "zz_hamadryad_prebuilt_test.go"
 
+// absPath is filepath.Abs; a test replaces it to force the failure Abs reports
+// when the working directory is gone, which not every system lets one provoke.
+var absPath = filepath.Abs
+
 var update = flag.Bool("hamadryad.update", false, "regenerate "+TablesFile)
 
 // InputHash digests the inputs the tables are generated from: the Go sources
@@ -78,7 +82,7 @@ func InputHash(dir string) (string, error) {
 
 // moduleRoot returns the nearest directory at or above dir that holds go.mod.
 func moduleRoot(dir string) (string, error) {
-	d, err := filepath.Abs(dir)
+	d, err := absPath(dir)
 	if err != nil {
 		return "", err
 	}

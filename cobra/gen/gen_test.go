@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-hamadryad/hamadryad/cobra"
 )
@@ -70,8 +71,16 @@ func TestInputHashFollowsItsInputs(t *testing.T) {
 	if _, err := InputHash(filepath.Join(d, "nope")); err == nil {
 		t.Fatal("a missing dir hashed")
 	}
-	if _, err := InputHash(t.TempDir()); err == nil {
-		t.Fatal("a dir with no module hashed")
+	// Bounded: the walk up to the filesystem root must end.
+	noModule := make(chan error, 1)
+	go func() { _, err := InputHash(t.TempDir()); noModule <- err }()
+	select {
+	case err := <-noModule:
+		if err == nil {
+			t.Fatal("a dir with no module hashed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the walk up never ends")
 	}
 }
 
@@ -263,5 +272,27 @@ func TestCheckUpdateNamesAPackageWithoutOne(t *testing.T) {
 	Check(tb, d, newRoot)
 	if len(tb.fatals) != 1 || !strings.Contains(tb.fatals[0], "no Go package") {
 		t.Fatalf("%+v", tb)
+	}
+}
+
+func TestModuleRootReportsAFailingAbs(t *testing.T) {
+	old := absPath
+	absPath = func(string) (string, error) { return "", errors.New("no cwd") }
+	defer func() { absPath = old }()
+	if _, err := moduleRoot("rel"); err == nil || !strings.Contains(err.Error(), "no cwd") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestModuleRootEndsAtTheFilesystemRoot(t *testing.T) {
+	done := make(chan error, 1)
+	go func() { _, err := moduleRoot(t.TempDir()); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "no go.mod") {
+			t.Fatalf("%v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the walk up never ends")
 	}
 }
