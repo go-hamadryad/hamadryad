@@ -9,8 +9,7 @@
 whose command tree is pre-built at compile time into static tables.**
 
 > **Status: the flag layer, plus a first cobra core.** `pflag` is the flag library
-> cobra stands on, as a substitute for spf13/pflag. `cobra` (new, unreleased until
-> its tag) is a **verbatim port of spf13/cobra v1.10.2 onto our pflag**: the whole
+> cobra stands on, as a substitute for spf13/pflag. `cobra` (new in v0.2.0) is a **verbatim port of spf13/cobra v1.10.2 onto our pflag**: the whole
 > command, args, completion and flag-group surface, with `text/template` still
 > rendering help and usage. It is checked against upstream cobra as a test-only
 > oracle (`oracle/cobra_test.go`: the same command tree built twice, the same argv,
