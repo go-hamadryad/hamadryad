@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.2.0 pflag + cobra core](https://img.shields.io/badge/status-v0.2.0%20pflag%20%2B%20cobra%20core-orange.svg)](https://go-hamadryad.github.io/docs/status/)
+[![status: v0.3.0 pre-built help](https://img.shields.io/badge/status-v0.3.0%20pre--built%20help-orange.svg)](https://go-hamadryad.github.io/docs/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -13,14 +13,46 @@ whose command tree is pre-built at compile time into static tables.**
 > command, args, completion and flag-group surface, with `text/template` still
 > rendering help and usage. It is checked against upstream cobra as a test-only
 > oracle (`oracle/cobra_test.go`: the same command tree built twice, the same argv,
-> stdout, stderr, error, command run and hook order compared). It is **not faster
-> yet**: the compile-time tree, a template-free help and the start-up measurement
-> are the next slices. The rest of this page is the intent, not features that exist.
+> stdout, stderr, error, command run and hook order compared). **v0.3.0 adds
+> `hamadryad gen`, which pre-builds the help and usage text only** (see below); the
+> command tree is still built at run time, and the compile-time tree is a later slice.
+> The rest of this page is the intent, not features that exist.
 >
 > Differences from upstream cobra: no package-level `pflag.CommandLine` is merged
 > into the root (our pflag has none), and on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
 > third-party dependencies. The `doc` generators are not ported.
+
+## `hamadryad gen` (v0.3.0): pre-built help and usage
+
+Only the **help and usage text** is pre-built so far; completion, `--version` and the
+command tree itself are not.
+
+```
+go run github.com/go-hamadryad/hamadryad/cmd/hamadryad gen [DIR]   # DIR defaults to .
+go build -tags hamadryad ./...
+```
+
+`gen` runs the CLI's own `RootCmd()`, renders the default help and usage of every
+command, and writes immutable tables to `zz_hamadryad_prebuilt.go` plus a generated
+test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module's
+`cobra` (a `go.mod` `replace` of `github.com/spf13/cobra`).
+
+- **Build tag.** Both generated files are `//go:build hamadryad`: without
+  `-tags hamadryad`, or against upstream cobra, nothing changes.
+- **Staleness.** Each command's signature (a 64-bit hash of everything the default
+  help and usage functions read, computed at render time) must equal the recorded one;
+  otherwise, and for a custom template or function or an unknown command, help renders
+  live exactly as before. A stale table never prints stale text. The generated test
+  fails when the tables differ from what `RootCmd()` renders, or when `--help` differs
+  with the tables on and off.
+- **Measured** (lz4c pilot, CI run
+  [46495262879](https://github.com/go-hamadryad/hamadryad/actions/runs/46495262879),
+  one core, 400 interleaved rounds, medians): `--help` 1222 and 1220 µs with tables
+  against 1261 and 1265 µs without, about 40 µs faster; the A/A floor (same code built
+  twice) is about 15 µs. `--version` and a real run are within that floor, so no gain
+  is claimed for them. `RootCmd` plus `--help` allocates 100 times without tables, 52
+  with.
 
 ## What v0.1.0 contains
 
