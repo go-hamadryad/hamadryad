@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,11 +101,63 @@ func write(t *testing.T, path, s string) {
 func TestCopyPackageEmptyIsAnError(t *testing.T) {
 	src := t.TempDir()
 	write(t, filepath.Join(src, "only_test.go"), "package x\n")
-	if err := copyPackage(src, filepath.Join(t.TempDir(), "d"), rewrites()); err == nil {
-		t.Fatal("a directory with no Go source must be refused")
+	err := copyPackage(src, filepath.Join(t.TempDir(), "d"), rewrites())
+	if err == nil || !strings.Contains(err.Error(), "holds no Go source") {
+		t.Fatalf("err = %v, want the empty-directory refusal", err)
 	}
-	if err := copyPackage(filepath.Join(src, "missing"), t.TempDir(), rewrites()); err == nil {
-		t.Fatal("a missing directory must be refused")
+}
+
+func TestCopyPackageMissingSourceIsTheReadError(t *testing.T) {
+	err := copyPackage(filepath.Join(t.TempDir(), "missing"), t.TempDir(), rewrites())
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || pe.Op != "open" || strings.Contains(err.Error(), "holds no Go source") {
+		t.Fatalf("err = %v, want the directory read error", err)
+	}
+}
+
+func TestCopyPackageDestinationUnderAFileIsTheMkdirError(t *testing.T) {
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.go"), "package x\n")
+	blocker := filepath.Join(t.TempDir(), "file")
+	write(t, blocker, "x")
+	err := copyPackage(src, filepath.Join(blocker, "sub"), rewrites())
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || pe.Op != "mkdir" {
+		t.Fatalf("err = %v, want the mkdir error", err)
+	}
+}
+
+func TestCopyPackageUnreadableFileIsTheReadError(t *testing.T) {
+	src := t.TempDir()
+	if err := os.Symlink(filepath.Join(src, "gone"), filepath.Join(src, "dangling.go")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	err := copyPackage(src, filepath.Join(t.TempDir(), "d"), rewrites())
+	var pe *fs.PathError
+	if !errors.As(err, &pe) || pe.Op != "open" || strings.Contains(err.Error(), "expected") {
+		t.Fatalf("err = %v, want the file read error, not a parse error", err)
+	}
+}
+
+func TestCopyPackageUnwritableTargetIsAnError(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(src, "a.go"), "package x\n")
+	if err := os.Mkdir(filepath.Join(dst, "a.go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyPackage(src, dst, rewrites()); err == nil {
+		t.Fatal("a target that cannot be written must be an error")
+	}
+}
+
+func TestRewriteImportsUnquoteErrorIsReturned(t *testing.T) {
+	want := errors.New("boom")
+	old := unquote
+	unquote = func(string) (string, error) { return "", want }
+	defer func() { unquote = old }()
+	_, err := rewriteImports([]byte("package x\n\nimport \"strings\"\n"), rewrites())
+	if !errors.Is(err, want) {
+		t.Fatalf("err = %v, want %v", err, want)
 	}
 }
 
@@ -159,8 +213,21 @@ func TestGenerate(t *testing.T) {
 }
 
 func TestGenerateFailsOnMissingSource(t *testing.T) {
-	if err := generate(t.TempDir(), t.TempDir(), "1.24"); err == nil {
-		t.Fatal("a source with no pflag/ cobra/ must be refused")
+	err := generate(t.TempDir(), t.TempDir(), "1.24")
+	if err == nil || strings.Contains(err.Error(), "go.mod") {
+		t.Fatalf("err = %v, want the package read error", err)
+	}
+}
+
+func TestGenerateGoModNotWritableIsAnError(t *testing.T) {
+	src, out := fakeTree(t), t.TempDir()
+	for _, pkg := range []string{"pflag", "cobra"} {
+		if err := os.MkdirAll(filepath.Join(out, pkg, "go.mod"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := generate(src, out, "1.24"); err == nil {
+		t.Fatal("a go.mod that cannot be written must be an error")
 	}
 }
 

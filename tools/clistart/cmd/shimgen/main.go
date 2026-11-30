@@ -29,6 +29,11 @@ import (
 
 var osExit = os.Exit
 
+// unquote reads an import path literal. The parser has already refused every
+// malformed literal, so a test cannot reach its error with source text; it is
+// a variable so a test can force the answer.
+var unquote = strconv.Unquote
+
 const modPath = "github.com/go-hamadryad/hamadryad"
 
 // shims maps each hamadryad package to the upstream module path it stands in
@@ -64,7 +69,7 @@ func rewriteImports(src []byte, m map[string]string) ([]byte, error) {
 	}
 	var edits []edit
 	for _, spec := range f.Imports {
-		p, err := strconv.Unquote(spec.Path.Value)
+		p, err := unquote(spec.Path.Value)
 		if err != nil {
 			return nil, err
 		}
