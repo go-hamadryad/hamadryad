@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.1.0 pflag](https://img.shields.io/badge/status-v0.1.0%20pflag-orange.svg)](https://go-hamadryad.github.io/docs/status/)
+[![status: v0.2.0 pflag + cobra core](https://img.shields.io/badge/status-v0.2.0%20pflag%20%2B%20cobra%20core-orange.svg)](https://go-hamadryad.github.io/docs/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
