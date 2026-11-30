@@ -50,3 +50,29 @@ func TestWriteAsCSVMatchesEncodingCSV(t *testing.T) {
 		}
 	}
 }
+
+// The map and slice printers write straight into one buffer; they must still
+// print what encoding/csv writes for the same record.
+func TestPrintersMatchEncodingCSV(t *testing.T) {
+	keys := []string{"", "k", " k", "\tk", "a,b", `a"b`, "a\nb", `\.`, "é"}
+	vals := []string{"", "v", " v", "a,b", `a"b`, "a\rb", `\.`}
+	for _, k := range keys {
+		for _, v := range vals {
+			m := map[string]string{k: v}
+			var sv stringToStringValue
+			sv.value = &m
+			if got, want := sv.String(), "["+csvOracle(t, []string{k + "=" + v})+"]"; got != want {
+				t.Errorf("stringToString{%q:%q} = %q, encoding/csv says %q", k, v, got, want)
+			}
+		}
+	}
+	for _, a := range keys {
+		for _, b := range vals {
+			l := []string{a, b, a}
+			sv := stringSliceValue{value: &l}
+			if got, want := sv.String(), "["+csvOracle(t, l)+"]"; got != want {
+				t.Errorf("stringSlice%q = %q, encoding/csv says %q", l, got, want)
+			}
+		}
+	}
+}

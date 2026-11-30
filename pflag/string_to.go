@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The key=value map flags of upstream string_to_int.go, string_to_int64.go and
@@ -245,6 +247,13 @@ func (s *stringToStringValue) Set(val string) error {
 
 func (s *stringToStringValue) Type() string { return "stringToString" }
 
+// kStartsWithSpace reports whether the record "k=..." starts with a space;
+// an empty key leaves "=" first (DecodeRuneInString yields RuneError, not a space).
+func kStartsWithSpace(k string) bool {
+	r, _ := utf8.DecodeRuneInString(k)
+	return unicode.IsSpace(r)
+}
+
 func (s *stringToStringValue) String() string {
 	keys := make([]string, 0, len(*s.value))
 	for k := range *s.value {
@@ -252,11 +261,30 @@ func (s *stringToStringValue) String() string {
 	}
 	sort.Strings(keys)
 
-	records := make([]string, 0, len(keys))
+	n := 2
 	for _, k := range keys {
-		records = append(records, k+"="+(*s.value)[k])
+		n += len(k) + len((*s.value)[k]) + 2
 	}
-	return "[" + writeAsCSV(records) + "]"
+	var b strings.Builder
+	b.Grow(n)
+	b.WriteByte('[')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		v := (*s.value)[k]
+		// The record k=v is quoted like any CSV field; it holds an "=", so it
+		// is never the literal \. and only k can make it start with a space.
+		if strings.ContainsAny(k, ",\"\r\n") || strings.ContainsAny(v, ",\"\r\n") || kStartsWithSpace(k) {
+			writeQuoted(&b, k, "=", v)
+			continue
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(v)
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 // GetStringToString return the map value of a flag with the given name from f. The returned map shares memory with the

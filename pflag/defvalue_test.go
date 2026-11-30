@@ -25,9 +25,9 @@ const (
 	int64Allocs          = 4
 	floatAllocs          = 4
 	durationAllocs       = 4
-	stringSliceAllocs    = 8
-	intSliceAllocs       = 9
-	stringToStringAllocs = 12
+	stringSliceAllocs    = 7
+	intSliceAllocs       = 7
+	stringToStringAllocs = 9
 )
 
 func TestAllocsRegistration(t *testing.T) {

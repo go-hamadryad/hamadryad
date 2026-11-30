@@ -1,0 +1,11 @@
+hamadryad/cobra
+Copyright 2026 The hamadryad authors
+
+The Go files in this directory, except internal_test.go and
+mousetrap_windows.go, are derived from spf13/cobra v1.10.2
+(https://github.com/spf13/cobra), Copyright 2013-2023 The Cobra Authors,
+licensed under the Apache License, Version 2.0. The licence text is in
+LICENSE.txt, the copyright and licence header of each derived file is kept,
+and the changes are listed in the repository README (section "Derived from
+cobra"). The rest of the repository is under the BSD-3-Clause licence of the
+top-level LICENSE file.

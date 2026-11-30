@@ -66,7 +66,17 @@ func (s *sliceValue[T]) Set(val string) error {
 func (s *sliceValue[T]) Type() string { return s.kind.name }
 
 func (s *sliceValue[T]) String() string {
-	return "[" + strings.Join(s.GetSlice(), ",") + "]"
+	var b strings.Builder
+	b.Grow(2 + 4*len(*s.value))
+	b.WriteByte('[')
+	for i, d := range *s.value {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s.kind.format(d))
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 func (s *sliceValue[T]) Append(val string) error {
