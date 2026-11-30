@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/go-hamadryad/hamadryad/cobra"
 	"github.com/go-hamadryad/hamadryad/cobra/gen"
@@ -33,7 +32,7 @@ var runGo = func(dir string, out, errOut *os.File, args ...string) error {
 }
 
 func generate(dir string, out, errOut *os.File) error {
-	pkg, _, err := packageOf(dir)
+	pkg, err := gen.PackageOf(dir)
 	if err != nil {
 		return err
 	}
@@ -41,28 +40,6 @@ func generate(dir string, out, errOut *os.File) error {
 		return err
 	}
 	return runGo(dir, out, errOut, "test", "-tags", "hamadryad", "-count=1", "-run", "^TestHamadryadPrebuilt$", ".", "-args", "-hamadryad.update")
-}
-
-// packageOf names the package of the first Go source of dir.
-func packageOf(dir string) (string, string, error) {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return "", "", err
-	}
-	for _, e := range ents {
-		n := e.Name()
-		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") || strings.HasPrefix(n, "zz_hamadryad_") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, n))
-		if err != nil {
-			return "", "", err
-		}
-		if p := gen.PackageName(b); p != "" {
-			return p, n, nil
-		}
-	}
-	return "", "", fmt.Errorf("no Go package in %s", dir)
 }
 
 // RootCmd is the command line.

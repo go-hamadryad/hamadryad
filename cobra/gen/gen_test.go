@@ -1,11 +1,13 @@
 package gen
 
 import (
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -73,6 +75,53 @@ func TestInputHashFollowsItsInputs(t *testing.T) {
 	}
 }
 
+func TestInputHashReportsUnreadableInputs(t *testing.T) {
+	d := pkgDir(t)
+	// go.sum that cannot be read (a directory) is an error; an absent one is not.
+	if err := os.Mkdir(filepath.Join(d, "go.sum"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InputHash(d); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an unreadable go.sum: %v", err)
+	}
+	// A source that cannot be read.
+	d2 := pkgDir(t)
+	f := filepath.Join(d2, "main.go")
+	os.Chmod(f, 0o000)
+	if _, err := os.ReadFile(f); err == nil {
+		t.Skip("file permissions are not enforced here")
+	}
+	if _, err := InputHash(d2); err == nil || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("an unreadable source: %v", err)
+	}
+}
+
+func TestInputHashWhenTheWorkingDirectoryIsGone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a removed working directory cannot be left on windows")
+	}
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := t.TempDir()
+	if err := os.Chdir(gone); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(old)
+	if err := os.Remove(gone); err != nil {
+		t.Skip("cannot remove the working directory here")
+	}
+	t.Setenv("PWD", "") // else Getwd trusts a PWD that still names the removed directory
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("this system still reports a removed working directory")
+	}
+	// A relative dir needs the working directory to become absolute.
+	if _, err := moduleRoot("rel"); err == nil || strings.Contains(err.Error(), "no go.mod") {
+		t.Fatal("moduleRoot without a working directory")
+	}
+}
+
 func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc", Commands: []cobra.PrebuiltCommand{{Path: "tool", Sig: 0xdeadbeef, Help: "h \"q\"\n", Usage: "u\t\n"}}}
 	src, err := Source(p, "main", CobraPath)
@@ -94,17 +143,41 @@ func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 	}
 }
 
-func TestPackageAndImport(t *testing.T) {
+func TestPackageOf(t *testing.T) {
 	d := pkgDir(t)
-	pkg, path, err := packageAndImport(d)
-	if err != nil || pkg != "main" || path != CobraPath {
-		t.Fatalf("%q %q %v", pkg, path, err)
+	pkg, err := PackageOf(d)
+	if err != nil || pkg != "main" {
+		t.Fatalf("%q %v", pkg, err)
 	}
-	if _, _, err := packageAndImport(t.TempDir()); err == nil {
-		t.Fatal("an empty dir has no package")
+	if _, err := PackageOf(t.TempDir()); err == nil || !strings.Contains(err.Error(), "no Go package") {
+		t.Fatalf("an empty dir has no package: %v", err)
 	}
-	if _, _, err := packageAndImport(filepath.Join(d, "nope")); err == nil {
-		t.Fatal("a missing dir has a package")
+	if _, err := PackageOf(filepath.Join(d, "nope")); err == nil || strings.Contains(err.Error(), "no Go package") || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing dir must report the read error: %v", err)
+	}
+	// Tests and generated files are skipped.
+	os.WriteFile(filepath.Join(d, "a_test.go"), []byte("package other_test\n"), 0o644)
+	os.WriteFile(filepath.Join(d, TablesFile), []byte("package other\n"), 0o644)
+	if pkg, _ := PackageOf(d); pkg != "main" {
+		t.Fatalf("%q", pkg)
+	}
+	// An unreadable source reports why, not "no package".
+	d2 := t.TempDir()
+	f := filepath.Join(d2, "x.go")
+	os.WriteFile(f, []byte("package x\n"), 0o000)
+	if _, err := os.ReadFile(f); err == nil {
+		t.Skip("file permissions are not enforced here")
+	}
+	if _, err := PackageOf(d2); err == nil || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("an unreadable source: %v", err)
+	}
+	// Check reports it as fatal when generating.
+	*update = true
+	tb := &fakeTB{}
+	Check(tb, d2, newRoot)
+	*update = false
+	if len(tb.fatals) == 0 {
+		t.Fatalf("%+v", tb)
 	}
 	if PackageName([]byte("// package fake\npackage  foo \n")) != "foo" || PackageName([]byte("x")) != "" || PackageName([]byte("package \n")) != "" {
 		t.Fatal("packageName")
@@ -177,5 +250,18 @@ func TestHelpOutputDropsTheRootName(t *testing.T) {
 	}
 	if got := helpOutput(newRoot, "tool nosuch"); !strings.HasPrefix(got, "error: ") {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestCheckUpdateNamesAPackageWithoutOne(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "go.mod"), []byte("module example.com/x\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "x.go"), []byte("// no clause\n"), 0o644)
+	*update = true
+	defer func() { *update = false }()
+	tb := &fakeTB{}
+	Check(tb, d, newRoot)
+	if len(tb.fatals) != 1 || !strings.Contains(tb.fatals[0], "no Go package") {
+		t.Fatalf("%+v", tb)
 	}
 }

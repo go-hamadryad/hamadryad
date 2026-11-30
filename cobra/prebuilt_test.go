@@ -201,3 +201,87 @@ func TestCommandsWithoutDefaultRenderingGetNoEntry(t *testing.T) {
 		}
 	}
 }
+
+// A command that already ran --help renders its usage from the tables too.
+func TestUsageReadsTheTablesOnceHelpExists(t *testing.T) {
+	p, _ := GeneratePrebuilt(treeFor(nil))
+	marked := &Prebuilt{Format: p.Format, Commands: append([]PrebuiltCommand(nil), p.Commands...)}
+	for i := range marked.Commands {
+		marked.Commands[i].Usage = "TABLE\n" + marked.Commands[i].Usage
+	}
+	RegisterPrebuilt(marked)
+	defer RegisterPrebuilt(nil)
+	root := treeFor(nil)()
+	helpOf(t, root, "run", "--help")
+	sub := findPath(root, []string{"run"})
+	if got := sub.UsageString(); !strings.HasPrefix(got, "TABLE\n") {
+		t.Fatalf("usage did not use the tables: %q", got)
+	}
+}
+
+// brokenHelp makes `--help` fail to parse on the command it is applied to: a
+// string flag named help needs a value.
+func brokenHelp(c *Command) { c.Flags().String("help", "", "not a bool") }
+
+func TestGenerateReportsAnExecutionFailure(t *testing.T) {
+	// The probe run fails.
+	if _, err := GeneratePrebuilt(func() *Command { r := treeFor(nil)(); brokenHelp(r); return r }); err == nil || !strings.Contains(err.Error(), "running") {
+		t.Fatalf("a probe that cannot run: %v", err)
+	}
+	// Only the probe fails: the trees built after it would run.
+	first := true
+	probeOnly := func() *Command {
+		r := treeFor(nil)()
+		if first {
+			brokenHelp(r)
+			first = false
+		}
+		return r
+	}
+	if _, err := GeneratePrebuilt(probeOnly); err == nil || !strings.Contains(err.Error(), "running") {
+		t.Fatalf("a probe that fails alone: %v", err)
+	}
+	// A later tree fails while the probe was fine.
+	calls := 0
+	later := func() *Command {
+		calls++
+		r := treeFor(nil)()
+		if calls > 1 {
+			brokenHelp(r)
+		}
+		return r
+	}
+	if _, err := GeneratePrebuilt(later); err == nil || !strings.Contains(err.Error(), "running") {
+		t.Fatalf("a tree that stops running: %v", err)
+	}
+	// Verify reports the failure of its live generation.
+	if err := VerifyPrebuilt(&Prebuilt{Format: PrebuiltFormat}, func() *Command { r := treeFor(nil)(); brokenHelp(r); return r }); err == nil || !strings.Contains(err.Error(), "running") {
+		t.Fatalf("verify over a broken tree: %v", err)
+	}
+	// The recording is released after a failure.
+	if _, err := GeneratePrebuilt(treeFor(nil)); err != nil {
+		t.Fatalf("recording left on: %v", err)
+	}
+}
+
+func TestGenerateRefusesANondeterministicTree(t *testing.T) {
+	calls := 0
+	tree := func() *Command {
+		calls++
+		root := &Command{Use: "tool", Short: "t"}
+		a := &Command{Use: "a", Short: "a", Run: func(*Command, []string) {}}
+		// Every tree has the nested commands but the fifth, the one built for the
+		// deepest path: its middle command is gone, so the walk meets a missing
+		// command with a command still to find below it.
+		if calls != 5 {
+			b := &Command{Use: "b", Short: "b", Run: func(*Command, []string) {}}
+			b.AddCommand(&Command{Use: "c", Short: "c", Run: func(*Command, []string) {}})
+			a.AddCommand(b)
+		}
+		root.AddCommand(a)
+		return root
+	}
+	if _, err := GeneratePrebuilt(tree); err == nil || !strings.Contains(err.Error(), "deterministic") {
+		t.Fatalf("%v", err)
+	}
+}

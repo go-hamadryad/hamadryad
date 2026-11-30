@@ -150,11 +150,12 @@ func Check(t TB, dir string, newRoot func() *cobra.Command) {
 			t.Fatalf("generate: %v", err)
 		}
 		p.InputHash = in
-		pkg, path, err := packageAndImport(dir)
+		pkg, err := PackageOf(dir)
 		if err != nil {
 			t.Fatalf("%v", err)
+			return
 		}
-		src, err := Source(p, pkg, path)
+		src, err := Source(p, pkg, CobraPath)
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
@@ -202,12 +203,12 @@ func helpOutput(newRoot func() *cobra.Command, path string) string {
 	return buf.String()
 }
 
-// packageAndImport reads the package name of the Go sources in dir and the
-// cobra import path its first non-generated file uses.
-func packageAndImport(dir string) (pkg, cobraPath string, err error) {
+// PackageOf names the package of the first non-test, non-generated Go source
+// of dir.
+func PackageOf(dir string) (string, error) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	for _, e := range ents {
 		n := e.Name()
@@ -216,16 +217,13 @@ func packageAndImport(dir string) (pkg, cobraPath string, err error) {
 		}
 		b, err := os.ReadFile(filepath.Join(dir, n))
 		if err != nil {
-			return "", "", err
+			return "", err
 		}
-		if pkg == "" {
-			pkg = PackageName(b)
+		if pkg := PackageName(b); pkg != "" {
+			return pkg, nil
 		}
 	}
-	if pkg == "" {
-		return "", "", fmt.Errorf("gen: no Go package in %s", dir)
-	}
-	return pkg, CobraPath, nil
+	return "", fmt.Errorf("gen: no Go package in %s", dir)
 }
 
 // PackageName returns the identifier after the first `package` keyword at the

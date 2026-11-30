@@ -49,27 +49,27 @@ func TestGenReportsFailures(t *testing.T) {
 	if err := generate(dirWithMain(t), nil, nil); err == nil || err.Error() != "boom" {
 		t.Fatalf("%v", err)
 	}
-	if err := generate(t.TempDir(), nil, nil); err == nil {
-		t.Fatal("a dir with no package generated")
+	if err := generate(t.TempDir(), nil, nil); err == nil || !strings.Contains(err.Error(), "no Go package") {
+		t.Fatalf("a dir with no package: %v", err)
 	}
-	if err := generate(filepath.Join(t.TempDir(), "nope"), nil, nil); err == nil {
-		t.Fatal("a missing dir generated")
+	if err := generate(filepath.Join(t.TempDir(), "nope"), nil, nil); err == nil || strings.Contains(err.Error(), "zz_hamadryad") {
+		t.Fatalf("a missing dir must fail at the read: %v", err)
 	}
 }
 
-func TestPackageOfSkipsTestsAndGenerated(t *testing.T) {
-	d := t.TempDir()
-	for name, body := range map[string]string{
-		"a_test.go":                "package wrong_test\n",
-		"zz_hamadryad_prebuilt.go": "package wrong\n",
-		"b.go":                     "package right\n",
-		"notes.txt":                "package nope\n",
-	} {
-		os.WriteFile(filepath.Join(d, name), []byte(body), 0o644)
+func TestGenCannotWriteTheTestFile(t *testing.T) {
+	d := dirWithMain(t)
+	// A directory where the generated test belongs: writing it fails, and go
+	// test must not run.
+	if err := os.Mkdir(filepath.Join(d, "zz_hamadryad_prebuilt_test.go"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	p, n, err := packageOf(d)
-	if err != nil || p != "right" || n != "b.go" {
-		t.Fatalf("%q %q %v", p, n, err)
+	ran := false
+	old := runGo
+	runGo = func(string, *os.File, *os.File, ...string) error { ran = true; return nil }
+	defer func() { runGo = old }()
+	if err := generate(d, nil, nil); err == nil || ran {
+		t.Fatalf("err %v, ran %v", err, ran)
 	}
 }
 
