@@ -50,6 +50,14 @@ func init() {
 		scn{"comp-uniqueprefix", compTree(), [][]string{argv("__complete", "--cf"), argv("__complete", "--di"), argv("__complete", "--cu"), argv("__complete", "--po"),
 			argv("__complete", "--mu"), argv("__complete", "--sdir2"), argv("__complete", "--ve"), argv("__complete", "--op"), argv("__complete", "--le"),
 			argv("__complete", "va", "--sf"), argv("__complete", "va", "--bf"), argv("__complete", "-c"), argv("__complete", "-o"), argv("__complete", "-p")}},
+		scn{"comp-subdirs", compTree(), [][]string{argv("__complete", "--sdir", ""), argv("__complete", "--sdir2", ""), argv("__complete", "--sdir", "s"),
+			argv("__complete", "--sdir2", "s"), argv("__complete", "--dir", ""), argv("__complete", "--cfg", "")}},
+		scn{"comp-usercompletion", func() *cspec {
+			return &cspec{use: "app", short: "own completion command", hooks: "R", subs: cmds(&cspec{use: "completion", short: "mine", hooks: "R"}, &cspec{use: "x", short: "x", hooks: "R"})}
+		}, [][]string{argv("completion"), argv("completion", "bash"), argv("--help"), argv("__complete", ""), argv("__complete", "completion", ""), argv("help", "completion")}},
+		scn{"comp-aliascompletion", func() *cspec {
+			return &cspec{use: "app", short: "alias completion", hooks: "R", subs: cmds(&cspec{use: "comp", short: "mine", hooks: "R", aliases: []string{"completion"}}, &cspec{use: "x", short: "x", hooks: "R"})}
+		}, [][]string{argv("completion"), argv("completion", "bash"), argv("--help"), argv("__complete", ""), argv("comp")}},
 		scn{"comp-eqsuffix", compTree(), [][]string{argv("__complete", "--color", "eqone"), argv("__complete", "--color", "eqtwo"), argv("__complete", "--color", "eqmix"),
 			argv("__complete", "--level", "eqone"), argv("__complete", "va", "--sflag", "eqone")}},
 		scn{"comp-hiddenrequired", func() *cspec {
