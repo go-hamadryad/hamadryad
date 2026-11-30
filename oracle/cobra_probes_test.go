@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	ours "github.com/go-hamadryad/hamadryad/cobra"
+	upstream "github.com/spf13/cobra"
 )
 
 func TestCobraUsageFuncError(t *testing.T) {
@@ -57,6 +60,31 @@ func TestCobraAddCommandToItself(t *testing.T) {
 	}
 }
 
+// Flag looks a name up on a command that has not merged its persistent flags
+// yet, so the climb to the parents is what finds it.
+func TestCobraFlagLookupOnFreshCommands(t *testing.T) {
+	var walk func(u *upstream.Command, o *ours.Command, sc string)
+	walk = func(u *upstream.Command, o *ours.Command, sc string) {
+		for _, n := range probeFlagNames {
+			uf, of := u.Flag(n), o.Flag(n)
+			if (uf == nil) != (of == nil) || (uf != nil && uf.Name != of.Name) {
+				t.Errorf("%s: %s Flag(%q): upstream %v, ours %v", sc, u.CommandPath(), n, uf != nil, of != nil)
+			}
+		}
+		uc, oc := u.Commands(), o.Commands()
+		for i := range uc {
+			walk(uc[i], oc[i], sc)
+		}
+	}
+	var l strings.Builder
+	for _, sc := range cscenarios {
+		if strings.Contains(sc.name, "-bad") || strings.Contains(sc.name, "panic") {
+			continue
+		}
+		walk(ubuild(sc.tree(), &l), obuild(sc.tree(), &l), sc.name)
+	}
+}
+
 func TestCobraRemoveCommandKeepsWidths(t *testing.T) {
 	var l strings.Builder
 	u := ubuild(customTree()(), &l)
@@ -67,6 +95,11 @@ func TestCobraRemoveCommandKeepsWidths(t *testing.T) {
 	o.RemoveCommand(ok)
 	if got, want := o.UsageString(), u.UsageString(); got != want {
 		t.Errorf("after RemoveCommand(topic):\n--- upstream\n%s\n--- ours\n%s", want, got)
+	}
+	// The widths themselves: the last command in insertion order is short.
+	uc, oc := u.Commands()[0], o.Commands()[0]
+	if got, want := fmt.Sprint(oc.UsagePadding(), oc.CommandPathPadding(), oc.NamePadding()), fmt.Sprint(uc.UsagePadding(), uc.CommandPathPadding(), uc.NamePadding()); got != want {
+		t.Errorf("paddings after RemoveCommand(topic): upstream %s, ours %s", want, got)
 	}
 }
 

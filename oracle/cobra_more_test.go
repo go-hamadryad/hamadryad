@@ -162,8 +162,17 @@ func init() {
 
 	// A global normalisation function on the root reaches every sub command:
 	// names that differ only by - and _ are the same flag, shadowed or inherited.
-	add("globnormtree", func() *cspec {
-		return &cspec{use: "app", short: "app", hooks: "R", custom: []string{"globnorm"},
+	addGlobNormTree(add, "globnorm")
+
+	add("localflagsparent", func() *cspec {
+		return &cspec{use: "app", short: "app", hooks: "R", flags: []cflag{str("local", "l")}, pflags: []cflag{str("pers", "p")},
+			subs: cmds(&cspec{use: "s", hooks: "R", short: "s", flags: []cflag{str("sl", "")}})}
+	}, argv("s", "--local", "x"), argv("--local", "x", "s"), argv("s", "--pers", "x"), argv("s", "-l", "x"), argv("s", "-p", "x"), argv("s", "--help"))
+}
+
+func addGlobNormTree(add func(string, func() *cspec, ...[]string), norm string) {
+	add("tree-"+norm, func() *cspec {
+		return &cspec{use: "app", short: "app", hooks: "R", custom: []string{norm},
 			pflags: []cflag{str("pers_flag", ""), str("other-flag", "")},
 			flags:  []cflag{str("local_one", "")},
 			subs: cmds(
@@ -174,9 +183,4 @@ func init() {
 	}, argv("--help"), argv("s", "--help"), argv("s", "t", "--help"), argv("u", "--help"),
 		argv("s", "--pers_flag", "1"), argv("s", "--pers-flag", "1"), argv("s", "t", "--other-flag", "1"), argv("s", "t", "--other_flag", "1"),
 		argv("s", "--my-flag", "x"), argv("s", "t", "--t_only", "1"), argv("u", "--local_one", "x"), argv("--local-one", "x"))
-
-	add("localflagsparent", func() *cspec {
-		return &cspec{use: "app", short: "app", hooks: "R", flags: []cflag{str("local", "l")}, pflags: []cflag{str("pers", "p")},
-			subs: cmds(&cspec{use: "s", hooks: "R", short: "s", flags: []cflag{str("sl", "")}})}
-	}, argv("s", "--local", "x"), argv("--local", "x", "s"), argv("s", "--pers", "x"), argv("s", "-l", "x"), argv("s", "-p", "x"), argv("s", "--help"))
 }
