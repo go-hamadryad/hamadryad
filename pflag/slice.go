@@ -19,6 +19,13 @@ func readAsCSV(val string) ([]string, error) {
 // buffer, its error path or its allocations for plain fields.
 func writeAsCSV(vals []string) string {
 	var b strings.Builder
+	appendCSV(&b, vals)
+	return b.String()
+}
+
+// appendCSV writes the record into b, so a caller that wraps it in brackets
+// pays for one buffer and no concatenation.
+func appendCSV(b *strings.Builder, vals []string) {
 	for i, v := range vals {
 		if i > 0 {
 			b.WriteByte(',')
@@ -27,16 +34,22 @@ func writeAsCSV(vals []string) string {
 			b.WriteString(v)
 			continue
 		}
-		b.WriteByte('"')
+		writeQuoted(b, v)
+	}
+}
+
+// writeQuoted writes parts as one quoted CSV field, doubling its quotes.
+func writeQuoted(b *strings.Builder, parts ...string) {
+	b.WriteByte('"')
+	for _, v := range parts {
 		for j := 0; j < len(v); j++ {
 			if v[j] == '"' {
 				b.WriteByte('"')
 			}
 			b.WriteByte(v[j])
 		}
-		b.WriteByte('"')
 	}
-	return b.String()
+	b.WriteByte('"')
 }
 
 // csvFieldNeedsQuotes mirrors encoding/csv: a field is quoted when it holds a
@@ -89,7 +102,16 @@ func (s *stringSliceValue) Set(val string) error {
 func (s *stringSliceValue) Type() string { return "stringSlice" }
 
 func (s *stringSliceValue) String() string {
-	return "[" + writeAsCSV(*s.value) + "]"
+	n := 2
+	for _, v := range *s.value {
+		n += len(v) + 1
+	}
+	var b strings.Builder
+	b.Grow(n)
+	b.WriteByte('[')
+	appendCSV(&b, *s.value)
+	b.WriteByte(']')
+	return b.String()
 }
 
 func (s *stringSliceValue) Append(val string) error {
