@@ -1963,6 +1963,9 @@ Use "{{.CommandPath}} [command] --help" for more information about a command.{{e
 // defaultUsageFunc is equivalent to executing defaultUsageTemplate. The two should be changed in sync.
 func defaultUsageFunc(w io.Writer, in interface{}) error {
 	c := in.(*Command)
+	if writePrebuiltUsage(w, c) {
+		return nil
+	}
 	fmt.Fprint(w, "Usage:")
 	if c.Runnable() {
 		fmt.Fprintf(w, "\n  %s", c.UseLine())
@@ -2036,6 +2039,9 @@ const defaultHelpTemplate = `{{with (or .Long .Short)}}{{. | trimTrailingWhitesp
 // defaultHelpFunc is equivalent to executing defaultHelpTemplate. The two should be changed in sync.
 func defaultHelpFunc(w io.Writer, in interface{}) error {
 	c := in.(*Command)
+	if writePrebuiltHelp(w, c) {
+		return nil
+	}
 	usage := c.Long
 	if usage == "" {
 		usage = c.Short

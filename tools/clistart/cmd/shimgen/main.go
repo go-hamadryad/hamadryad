@@ -149,7 +149,9 @@ func generate(src, out, goVersion string) error {
 			return err
 		}
 	}
-	return nil
+	// The generation side of the pre-built tables lives in a sub-package of
+	// cobra; it travels inside the cobra shim, at <upstream path>/gen.
+	return copyPackage(filepath.Join(src, "cobra", "gen"), filepath.Join(out, "cobra", "gen"), m)
 }
 
 // RootCmd is the command line.

@@ -178,6 +178,7 @@ func fakeTree(t *testing.T) string {
 	write(t, filepath.Join(src, "pflag", "LICENSE"), "lic\n")
 	write(t, filepath.Join(src, "pflag", "testdata", "x"), "skip\n")
 	write(t, filepath.Join(src, "cobra", "c.go"), "package cobra\n\nimport \"github.com/go-hamadryad/hamadryad/pflag\"\n\nconst C = pflag.P\n")
+	write(t, filepath.Join(src, "cobra", "gen", "g.go"), "package gen\n\nimport _ \"github.com/go-hamadryad/hamadryad/cobra\"\n")
 	return src
 }
 
@@ -201,6 +202,9 @@ func TestGenerate(t *testing.T) {
 	}
 	if got := read("cobra/c.go"); !strings.Contains(got, `"github.com/spf13/pflag"`) || strings.Contains(got, "go-hamadryad") {
 		t.Errorf("cobra/c.go not rewritten:\n%s", got)
+	}
+	if got := read("cobra/gen/g.go"); !strings.Contains(got, `"github.com/spf13/cobra"`) || strings.Contains(got, "go-hamadryad") {
+		t.Errorf("the gen sub-package is not shimmed at cobra/gen:\n%s", got)
 	}
 	if read("pflag/LICENSE") != "lic\n" {
 		t.Error("licence not copied")
