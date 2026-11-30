@@ -1,0 +1,25 @@
+package main
+
+// Copied into a pilot's main package by the startup-pilots CI job, as
+// zz_hamadryad_allocs_test.go, and never committed to the pilot. It counts the
+// heap allocations of building the command tree and of building it and running
+// --help, with the cobra the module resolves (upstream, or hamadryad through the
+// go.mod replace). testing.AllocsPerRun counts mallocs, which do not depend on
+// machine load.
+
+import (
+	"io"
+	"testing"
+)
+
+func TestHamadryadAllocs(t *testing.T) {
+	build := testing.AllocsPerRun(200, func() { _ = RootCmd() })
+	help := testing.AllocsPerRun(200, func() {
+		c := RootCmd()
+		c.SetOut(io.Discard)
+		c.SetErr(io.Discard)
+		c.SetArgs([]string{"--help"})
+		_ = c.Execute()
+	})
+	t.Logf("ALLOCS RootCmd=%.0f RootCmd+--help=%.0f", build, help)
+}

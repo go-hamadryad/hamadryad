@@ -110,6 +110,107 @@ jobs:
               cobra="out/cobra -d" cobra-version="out/cobra --version" cobra-help="out/cobra --help"
           done
 
+  # hamadryad as a PURE drop-in, measured on real CLIs. Each pilot is checked
+  # out at a pinned commit and built twice from the same sources: once with the
+  # spf13/cobra and spf13/pflag its go.mod names, once with `go mod edit
+  # -replace` pointing those two modules at the shims shimgen writes (copies of
+  # hamadryad's packages under the upstream module paths). The pilot's own code
+  # is untouched; the checkout is thrown away with the runner. Then the same
+  # interleaved, one-core protocol as the baseline. Nothing here gates on a
+  # threshold; it records.
+  startup-pilots:
+    name: start-up pilots (${{ matrix.name }}, cobra vs hamadryad)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lz4c
+            repo: go-compressions/lz4c
+            ref: 73fda04661bdda6eac399d762e3ee362aa47b959
+            pkg: ./cmd/lz4c
+            sub: -i out/sample.txt -o /dev/null
+          - name: replystamp
+            repo: go-fleettools/fleettools
+            ref: 27bce707b064ce68d95428c3bd04cb7d5550c255
+            pkg: ./cmd/replystamp
+            sub: --transcript out/sample.txt
+          - name: fwimg
+            repo: go-binfmt/fwimg
+            ref: bd28ed5f3eb2558e46080c8d1434cfb606ec11c3
+            pkg: ./cmd/fwimg
+            sub: info out/empty
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
+          path: pilot
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: tools/clistart/go.sum
+      - run: go version
+      - name: build tools, shims and the reference probe
+        working-directory: tools/clistart
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p ../../out
+          go build -o ../../out/startbench ./cmd/startbench
+          go build -o ../../out/shimgen ./cmd/shimgen
+          go build -o ../../out/empty ./probes/empty
+          cp ../../go.mod ../../out/sample.txt
+      - name: write the shim modules
+        run: out/shimgen --src . --out out/shim
+      # -buildvcs=false: a binary that stamps its VCS state can take a different
+      # path at start-up depending on whether the tree was edited (replystamp
+      # compares itself with the head over the network when it is "clean").
+      - name: build the pilot with upstream cobra
+        working-directory: pilot
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -buildvcs=false -o ../out/cobra ${{ matrix.pkg }}
+          go version -m ../out/cobra > ../out/cobra.modules.txt
+          cp ../tools/clistart/pilot/allocs_test.go.tmpl ${{ matrix.pkg }}/zz_hamadryad_allocs_test.go
+          go test -count=1 -v -run '^TestHamadryadAllocs$' ${{ matrix.pkg }} > ../out/cobra.allocs.txt
+      - name: build the pilot with hamadryad (go.mod replace, code unchanged)
+        working-directory: pilot
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go mod edit \
+            -replace github.com/spf13/cobra=$GITHUB_WORKSPACE/out/shim/cobra \
+            -replace github.com/spf13/pflag=$GITHUB_WORKSPACE/out/shim/pflag
+          go build -buildvcs=false -o ../out/hamadryad ${{ matrix.pkg }}
+          go version -m ../out/hamadryad > ../out/hamadryad.modules.txt
+          go test -count=1 -v -run '^TestHamadryadAllocs$' ${{ matrix.pkg }} > ../out/hamadryad.allocs.txt
+      - name: record what each binary was built from, and the allocations
+        run: |
+          {
+            echo "### ${{ matrix.name }}: modules and allocations"
+            for v in cobra hamadryad; do
+              echo "#### $v"
+              echo '```'
+              grep -E 'spf13|ALLOCS' out/$v.modules.txt out/$v.allocs.txt || true
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: measure (one core, 400 interleaved rounds, twice)
+        env:
+          GOMAXPROCS: "1"
+        run: |
+          for run in 1 2; do
+            taskset -c 0 out/startbench --rounds 400 --summary "$GITHUB_STEP_SUMMARY" \
+              empty="out/empty" \
+              cobra-version="out/cobra --version" hamadryad-version="out/hamadryad --version" \
+              cobra-help="out/cobra --help" hamadryad-help="out/hamadryad --help" \
+              cobra-sub="out/cobra ${{ matrix.sub }}" hamadryad-sub="out/hamadryad ${{ matrix.sub }}"
+          done
+
   # A daily clock as well as push: an advisory does not wait for a push, and a
   # quiet repository needs the scan most.
   govulncheck:
