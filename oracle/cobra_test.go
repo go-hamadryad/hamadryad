@@ -53,11 +53,13 @@ type cspec struct {
 	efunc string // hooks that exist in their E form and succeed
 	runE  bool   // Run is a RunE returning nil
 
-	displayName string
-	suggestFor  []string
-	custom      []string // customisations by name, see applyCustoms
-	readIn      bool     // the Run hook reads standard input
-	groupID     string   // GroupID given to this command once added
+	displayName  string
+	suggestFor   []string
+	custom       []string // customisations by name, see applyCustoms
+	readIn       bool     // the Run hook reads standard input
+	groupID      string   // GroupID given to this command once added
+	noCompletion bool     // CompletionOptions.DisableDefaultCmd
+	execFrom     string   // run ExecuteC on this first-level sub command, not on the root
 
 	silenceUsage, silenceErrors, traverse, hidden, noFlagParse bool
 	noFlagsInUse, noSuggestions, whitelistUnknown              bool
@@ -100,6 +102,7 @@ func ubuild(s *cspec, log *strings.Builder) *upstream.Command {
 	if s.displayName != "" {
 		c.Annotations = map[string]string{upstream.CommandDisplayNameAnnotation: s.displayName}
 	}
+	c.CompletionOptions.DisableDefaultCmd = s.noCompletion
 	uapplyCustoms(c, s.custom)
 	switch s.args {
 	case "none":
@@ -262,13 +265,19 @@ func urun(s *cspec, argv []string) (o coutcome) {
 	root.SetArgs(argv)
 	var cmd *upstream.Command
 	var err error
+	from := root
+	for _, sub := range root.Commands() {
+		if s.execFrom != "" && sub.Name() == s.execFrom {
+			from = sub
+		}
+	}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("PANIC: %v", r)
 			}
 		}()
-		cmd, err = root.ExecuteC()
+		cmd, err = from.ExecuteC()
 	}()
 	o = coutcome{stdout: out.String(), stderr: errb.String(), log: log.String()}
 	if err != nil {
@@ -295,6 +304,7 @@ func obuild(s *cspec, log *strings.Builder) *ours.Command {
 	if s.displayName != "" {
 		c.Annotations = map[string]string{ours.CommandDisplayNameAnnotation: s.displayName}
 	}
+	c.CompletionOptions.DisableDefaultCmd = s.noCompletion
 	oapplyCustoms(c, s.custom)
 	switch s.args {
 	case "none":
@@ -457,13 +467,19 @@ func orun(s *cspec, argv []string) (o coutcome) {
 	root.SetArgs(argv)
 	var cmd *ours.Command
 	var err error
+	from := root
+	for _, sub := range root.Commands() {
+		if s.execFrom != "" && sub.Name() == s.execFrom {
+			from = sub
+		}
+	}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("PANIC: %v", r)
 			}
 		}()
-		cmd, err = root.ExecuteC()
+		cmd, err = from.ExecuteC()
 	}()
 	o = coutcome{stdout: out.String(), stderr: errb.String(), log: log.String()}
 	if err != nil {
@@ -553,6 +569,8 @@ var cscenarios = []struct {
 		argv("__complete", ""), argv("__complete", "s"), argv("__complete", "serve", ""), argv("__complete", "serve", "--"), argv("__complete", "get", "p"),
 		argv("__complete", "valid", ""), argv("__complete", "valid", "al"), argv("__complete", "--ver"), argv("__complete", "serve", "--port", ""),
 		argv("__completeNoDesc", ""), argv("__complete", "get", "pods", ""), argv("__complete", "nosuch", ""),
+		argv("__complete", "help", "nosuch", ""), argv("__complete", "help", "serve", ""), argv("__complete", "help", ""),
+		argv("__complete", "help", "get", ""),
 	}},
 	{"silent", func() *cspec {
 		t := appTree()
@@ -627,7 +645,7 @@ func TestCobraGlobalSwitches(t *testing.T) {
 	}
 	switches := []sw{
 		{"prefix", func(v bool) { upstream.EnablePrefixMatching, ours.EnablePrefixMatching = v, v },
-			[][]string{argv("se"), argv("s"), argv("ser", "80"), argv("get", "po"), argv("g", "n"), argv("ge", "nod"), argv("e"), argv("ex")}},
+			[][]string{argv("se"), argv("s"), argv("ser", "80"), argv("get", "po"), argv("g", "n"), argv("ge", "nod"), argv("e"), argv("ex"), argv("sr"), argv("sr", "80"), argv("sv")}},
 		{"nosort", func(v bool) { upstream.EnableCommandSorting, ours.EnableCommandSorting = !v, !v },
 			[][]string{argv("--help"), argv("help"), argv("zzz")}},
 		{"caseinsensitive", func(v bool) { upstream.EnableCaseInsensitive, ours.EnableCaseInsensitive = v, v },

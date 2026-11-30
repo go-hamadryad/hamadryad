@@ -133,6 +133,48 @@ func init() {
 			&cspec{use: "s", hooks: "R", short: "s"}, &cspec{use: "t", hooks: "R", short: "t", flags: []cflag{req(str("tm", ""))}})}
 	}, argv("s"), argv("s", "--pm", "1"), argv("t", "--pm", "1"), argv("t", "--tm", "1"), argv("t", "--pm", "1", "--tm", "1"), argv("--help"), argv("t", "--help"))
 
+	add("nonboolversion", func() *cspec {
+		return &cspec{use: "app", version: "1", hooks: "R", short: "app", flags: []cflag{str("version", "")}}
+	}, argv(), argv("--version", "x"), argv("--help"))
+
+	add("emptyrootversion", func() *cspec { return &cspec{version: "7", hooks: "R"} },
+		argv("--version"), argv("--help"), argv())
+
+	add("grouppanic", func() *cspec {
+		return &cspec{use: "app", hooks: "R", subs: cmds(&cspec{use: "s", hooks: "R", groupID: "nosuch"})}
+	}, argv(), argv("s"), argv("--help"))
+
+	add("nocompletion", func() *cspec {
+		return &cspec{use: "app", short: "app", noCompletion: true, subs: cmds(
+			&cspec{use: "h", hidden: true, hooks: "R", short: "hidden"},
+			&cspec{use: "d", deprecated: "x", hooks: "R", short: "deprecated"})}
+	}, argv(), argv("--help"), argv("help"), argv("completion"), argv("h"), argv("__complete", ""))
+	add("nocompletionvisible", func() *cspec {
+		return &cspec{use: "app", short: "app", noCompletion: true, subs: cmds(&cspec{use: "v", hooks: "R", short: "visible"})}
+	}, argv(), argv("--help"), argv("help"), argv("completion"), argv("__complete", ""))
+
+	// Execute called on a sub command runs the root with the root's arguments.
+	for _, from := range []string{"get", "serve", "fail"} {
+		from := from
+		add("execfrom-"+from, func() *cspec { t := appTree(); t.execFrom = from; return t },
+			argv(), argv("serve"), argv("get", "pods"), argv("--help"), argv("fail"), argv("nosuch"))
+	}
+
+	// A global normalisation function on the root reaches every sub command:
+	// names that differ only by - and _ are the same flag, shadowed or inherited.
+	add("globnormtree", func() *cspec {
+		return &cspec{use: "app", short: "app", hooks: "R", custom: []string{"globnorm"},
+			pflags: []cflag{str("pers_flag", ""), str("other-flag", "")},
+			flags:  []cflag{str("local_one", "")},
+			subs: cmds(
+				&cspec{use: "s", short: "s", hooks: "R", flags: []cflag{str("pers-flag", ""), str("my_flag", "")},
+					subs: cmds(&cspec{use: "t", short: "t", hooks: "R", flags: []cflag{str("other_flag", ""), str("t-only", "")}})},
+				&cspec{use: "u", short: "u", hooks: "R", flags: []cflag{str("local-one", "")}},
+			)}
+	}, argv("--help"), argv("s", "--help"), argv("s", "t", "--help"), argv("u", "--help"),
+		argv("s", "--pers_flag", "1"), argv("s", "--pers-flag", "1"), argv("s", "t", "--other-flag", "1"), argv("s", "t", "--other_flag", "1"),
+		argv("s", "--my-flag", "x"), argv("s", "t", "--t_only", "1"), argv("u", "--local_one", "x"), argv("--local-one", "x"))
+
 	add("localflagsparent", func() *cspec {
 		return &cspec{use: "app", short: "app", hooks: "R", flags: []cflag{str("local", "l")}, pflags: []cflag{str("pers", "p")},
 			subs: cmds(&cspec{use: "s", hooks: "R", short: "s", flags: []cflag{str("sl", "")}})}

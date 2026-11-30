@@ -1,6 +1,77 @@
 package cobra
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	flag "github.com/go-hamadryad/hamadryad/pflag"
+)
+
+// Each flag set is made on first use, once.
+func TestFlagSetsAreMadeOnce(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		get  func(*Command) interface{}
+	}{
+		{"Flags", func(c *Command) interface{} { return c.Flags() }},
+		{"PersistentFlags", func(c *Command) interface{} { return c.PersistentFlags() }},
+		{"LocalFlags", func(c *Command) interface{} { return c.LocalFlags() }},
+		{"InheritedFlags", func(c *Command) interface{} { return c.InheritedFlags() }},
+	} {
+		cmd := &Command{Use: "x"}
+		first := c.get(cmd)
+		if first == nil || c.get(cmd) != first {
+			t.Errorf("%s: not made once (%v)", c.name, first)
+		}
+	}
+}
+
+// Every flag set writes to the command's flag error buffer, which ParseFlags
+// prints back after a successful parse.
+func TestFlagSetsShareTheErrorBuffer(t *testing.T) {
+	for _, name := range []string{"Flags", "PersistentFlags", "LocalFlags", "InheritedFlags"} {
+		cmd := &Command{Use: "x"}
+		var out strings.Builder
+		cmd.SetOut(&out)
+		var fs *flag.FlagSet
+		switch name {
+		case "Flags":
+			fs = cmd.Flags()
+		case "PersistentFlags":
+			fs = cmd.PersistentFlags()
+		case "LocalFlags":
+			fs = cmd.LocalFlags()
+		case "InheritedFlags":
+			fs = cmd.InheritedFlags()
+		}
+		fs.String("early", "", "")
+		_ = fs.MarkDeprecated("early", "gone")
+		_ = fs.Parse([]string{"--early", "v"})
+		cmd.Flags().String("old", "", "")
+		_ = cmd.Flags().MarkDeprecated("old", "gone")
+		if err := cmd.ParseFlags([]string{"--old", "v"}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "--early has been deprecated") || !strings.Contains(out.String(), "--old has been deprecated") {
+			t.Errorf("%s: error buffer not shared, printed %q", name, out.String())
+		}
+	}
+}
+
+// With no arguments the helpers return at once, before they make the flag sets.
+func TestArgHelpersTouchNothingWithoutArgs(t *testing.T) {
+	c := &Command{Use: "x"}
+	if got := stripFlags(nil, c); len(got) != 0 || c.flags != nil || c.parentsPflags != nil {
+		t.Errorf("stripFlags(nil) built flag sets: %v %v", c.flags, c.parentsPflags)
+	}
+	if got := c.argsMinusFirstX(nil, "a"); len(got) != 0 || c.flags != nil || c.parentsPflags != nil {
+		t.Errorf("argsMinusFirstX(nil) built flag sets: %v %v", c.flags, c.parentsPflags)
+	}
+	stripFlags([]string{"a"}, c)
+	if c.flags == nil || c.parentsPflags == nil {
+		t.Error("stripFlags(a) built nothing")
+	}
+}
 
 // The template helpers are unexported; the oracle cannot reach them, so their
 // values are asserted here, from cobra v1.10.2's documented behaviour.

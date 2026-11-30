@@ -103,6 +103,28 @@ Two meanings, and the logo draws both: a king cobra whose hood holds a small tre
 - Documentation: <https://go-hamadryad.github.io/docs/>
 - Organisation: <https://github.com/go-hamadryad>
 
+## Derived from cobra
+
+`cobra/` is derived from [spf13/cobra](https://github.com/spf13/cobra) v1.10.2,
+Copyright 2013-2023 The Cobra Authors, **Apache-2.0**. Every Go file in it except
+`internal_test.go` and `mousetrap_windows.go` is a port of the upstream file of the
+same name: the copyright and licence header of each is kept, `cobra/LICENSE.txt` is
+upstream's licence and `cobra/NOTICE` records the derivation. The rest of the
+repository is BSD-3-Clause. How the port differs from upstream, none of it visible
+through the exported API:
+
+- it imports our `pflag`, not spf13/pflag, so there is no merged
+  `pflag.CommandLine`;
+- the Windows "started by Explorer" check is ours (`mousetrap_windows.go`, plain
+  `syscall`), not the `mousetrap` module, and `preExecHook` is a plain function
+  instead of a nil-checked variable;
+- the flag error buffer is created on first use (`errBuf`), and a few guards that
+  upstream keeps but that cannot be false are removed, each with a comment saying
+  why (found by mutation testing: a guard no test can flip is dead code);
+- `markFlagGroup` in `flag_groups.go` is restructured, same behaviour;
+- the `doc` generators and the `cobra-cli` generator are not ported.
+
 ## Licence
 
-BSD-3-Clause, see [LICENSE](LICENSE).
+BSD-3-Clause, see [LICENSE](LICENSE). The files derived from cobra are Apache-2.0,
+see above.

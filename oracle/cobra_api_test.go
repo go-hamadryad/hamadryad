@@ -12,6 +12,8 @@ import (
 	upstream "github.com/spf13/cobra"
 )
 
+var probeFlagNames = []string{"verbose", "name", "level", "out", "rootlocal", "help", "version", "port", "pers_flag", "pers-flag", "nosuch"}
+
 func udumpAPI(c *upstream.Command, b *strings.Builder) {
 	fmt.Fprintf(b, "== %s\n", c.CommandPath())
 	fmt.Fprintf(b, "usage=%q\n", c.UsageString())
@@ -23,6 +25,10 @@ func udumpAPI(c *upstream.Command, b *strings.Builder) {
 		c.LocalFlags().FlagUsages(), c.InheritedFlags().FlagUsages(), c.LocalNonPersistentFlags().FlagUsages(),
 		c.NonInheritedFlags().FlagUsages(), c.PersistentFlags().FlagUsages())
 	fmt.Fprintf(b, "flags=%q\n", c.Flags().FlagUsages())
+	for _, n := range probeFlagNames {
+		f := c.Flag(n)
+		fmt.Fprintf(b, "flag %s -> %v\n", n, f != nil && f.Name == n)
+	}
 	fmt.Fprintf(b, "groups=%d g1=%v g2=%v\n", len(c.Groups()), c.ContainsGroup("g1"), c.ContainsGroup("g2"))
 	fmt.Fprintf(b, "avail=%v runnable=%v hassubs=%v hasparent=%v helpful=%v hasflags=%v hasloc=%v hasinh=%v\n",
 		c.IsAvailableCommand(), c.Runnable(), c.HasSubCommands(), c.HasParent(), c.HasHelpSubCommands(),
@@ -69,6 +75,10 @@ func odumpAPI(c *ours.Command, b *strings.Builder) {
 		c.LocalFlags().FlagUsages(), c.InheritedFlags().FlagUsages(), c.LocalNonPersistentFlags().FlagUsages(),
 		c.NonInheritedFlags().FlagUsages(), c.PersistentFlags().FlagUsages())
 	fmt.Fprintf(b, "flags=%q\n", c.Flags().FlagUsages())
+	for _, n := range probeFlagNames {
+		f := c.Flag(n)
+		fmt.Fprintf(b, "flag %s -> %v\n", n, f != nil && f.Name == n)
+	}
 	fmt.Fprintf(b, "groups=%d g1=%v g2=%v\n", len(c.Groups()), c.ContainsGroup("g1"), c.ContainsGroup("g2"))
 	fmt.Fprintf(b, "avail=%v runnable=%v hassubs=%v hasparent=%v helpful=%v hasflags=%v hasloc=%v hasinh=%v\n",
 		c.IsAvailableCommand(), c.Runnable(), c.HasSubCommands(), c.HasParent(), c.HasHelpSubCommands(),

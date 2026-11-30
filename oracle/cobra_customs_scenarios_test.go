@@ -16,6 +16,7 @@ func customTree(custom ...string) func() *cspec {
 					&cspec{use: "leaf2", short: "leaf2", hooks: "R", custom: custom},
 				)},
 				&cspec{use: "topic", short: "a help topic with no run"},
+				&cspec{use: "ver", short: "versioned sub", version: "3.0", hooks: "R"},
 				&cspec{use: "old", short: "old", deprecated: "use run", hooks: "R"},
 				&cspec{use: "e", short: "e", efunc: "poOP", hooks: "R", runE: true},
 				&cspec{use: "fo", short: "fo", fail: "o", hooks: "R"},
@@ -39,6 +40,7 @@ func init() {
 		argv("deeply-nested-command-with-a-long-name", "leaf2", "--help"),
 		argv("deeply-nested-command-with-a-long-name", "--help"),
 		argv("deeply-nested-command-with-a-long-name", "leaf2", "--version"),
+		argv("ver", "--version"), argv("ver", "--help"), argv("ver"),
 		argv("e"), argv("fo"), argv("fO"), argv("fP"), argv("fp"), argv("fR"), argv("old"),
 		argv("norm", "--some_flag", "x"), argv("norm", "--some-flag", "x"),
 		argv("__complete", ""), argv("__complete", "help", ""), argv("__complete", "help", "ru"),
@@ -60,6 +62,7 @@ func init() {
 		{"badhelptmpl"}, {"badversiontmpl"},
 		{"emptyusagetmpl"}, {"emptyhelptmpl"}, {"emptyversiontmpl"},
 		{"usagefunc"}, {"helpfunc"}, {"helpcmd"}, {"helpgroup"}, {"completiongroup"},
+		{"helpcmd", "helpgroup"}, {"helpgroup", "helpcmd"},
 		{"usagetmpl", "helptmpl", "versiontmpl", "errprefix"},
 	} {
 		name := "custom"

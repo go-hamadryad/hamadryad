@@ -26,6 +26,50 @@ func TestCobraUsageFuncError(t *testing.T) {
 	}
 }
 
+// The default usage function returns the template error after printing it to
+// the error stream (UsageString would exit the process, so Usage is called).
+func TestCobraBadUsageTemplate(t *testing.T) {
+	var l strings.Builder
+	u := ubuild(customTree("badusagetmpl")(), &l)
+	o := obuild(customTree("badusagetmpl")(), &l)
+	var ue, oe strings.Builder
+	u.SetErr(&ue)
+	o.SetErr(&oe)
+	uerr, oerr := u.Usage(), o.Usage()
+	if uerr == nil || fmt.Sprint(uerr) != fmt.Sprint(oerr) || ue.String() != oe.String() || ue.Len() == 0 {
+		t.Errorf("bad usage template: upstream %v %q, ours %v %q", uerr, ue.String(), oerr, oe.String())
+	}
+}
+
+func TestCobraAddCommandToItself(t *testing.T) {
+	var l strings.Builder
+	u := ubuild(&cspec{use: "x"}, &l)
+	o := obuild(&cspec{use: "x"}, &l)
+	pick := func(f func()) (msg string) {
+		defer func() { msg = fmt.Sprint(recover()) }()
+		f()
+		return "no panic"
+	}
+	um := pick(func() { u.AddCommand(u) })
+	om := pick(func() { o.AddCommand(o) })
+	if um != om || um == "no panic" {
+		t.Errorf("AddCommand(self): upstream %q, ours %q", um, om)
+	}
+}
+
+func TestCobraRemoveCommandKeepsWidths(t *testing.T) {
+	var l strings.Builder
+	u := ubuild(customTree()(), &l)
+	o := obuild(customTree()(), &l)
+	uk, _, _ := u.Find([]string{"topic"})
+	ok, _, _ := o.Find([]string{"topic"})
+	u.RemoveCommand(uk)
+	o.RemoveCommand(ok)
+	if got, want := o.UsageString(), u.UsageString(); got != want {
+		t.Errorf("after RemoveCommand(topic):\n--- upstream\n%s\n--- ours\n%s", want, got)
+	}
+}
+
 func TestCobraRemoveCommand(t *testing.T) {
 	var l strings.Builder
 	u := ubuild(customTree()(), &l)
