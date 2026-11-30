@@ -46,6 +46,12 @@ func compBehaviour(args []string, toComplete string) (comps []string, dir int, h
 		return []string{"multi\tdesc\nline2", "a\nb"}, int(upstream.ShellCompDirectiveNoFileComp), nil
 	case strings.HasPrefix(toComplete, "one"):
 		return []string{"one"}, int(upstream.ShellCompDirectiveNoFileComp), nil
+	case strings.HasPrefix(toComplete, "eqone"):
+		return []string{"key="}, int(upstream.ShellCompDirectiveNoFileComp), nil
+	case strings.HasPrefix(toComplete, "eqtwo"):
+		return []string{"key=", "other="}, int(upstream.ShellCompDirectiveNoFileComp), nil
+	case strings.HasPrefix(toComplete, "eqmix"):
+		return []string{"plain"}, int(upstream.ShellCompDirectiveNoFileComp), nil
 	case strings.HasPrefix(toComplete, "sp"):
 		return []string{"a b", "c\"d", "e\\f", "g$h"}, int(upstream.ShellCompDirectiveNoFileComp), nil
 	}
@@ -92,6 +98,13 @@ func uapplyComp(c *upstream.Command, comp []string) {
 		case "defdirective":
 			d := upstream.ShellCompDirectiveNoFileComp | upstream.ShellCompDirectiveNoSpace
 			c.CompletionOptions.DefaultShellCompDirective = &d
+		case "defdirective2":
+			d := upstream.ShellCompDirectiveNoSpace
+			c.CompletionOptions.DefaultShellCompDirective = &d
+		case "nointerspersed":
+			c.Flags().SetInterspersed(false)
+		case "argaliases":
+			c.ArgAliases = []string{"zeta", "zed", "alpha2"}
 		case "hiddencomp":
 			c.CompletionOptions.HiddenDefaultCmd = true
 		case "nodescflag":
@@ -142,6 +155,13 @@ func oapplyComp(c *ours.Command, comp []string) {
 		case "defdirective":
 			d := ours.ShellCompDirectiveNoFileComp | ours.ShellCompDirectiveNoSpace
 			c.CompletionOptions.DefaultShellCompDirective = &d
+		case "defdirective2":
+			d := ours.ShellCompDirectiveNoSpace
+			c.CompletionOptions.DefaultShellCompDirective = &d
+		case "nointerspersed":
+			c.Flags().SetInterspersed(false)
+		case "argaliases":
+			c.ArgAliases = []string{"zeta", "zed", "alpha2"}
 		case "hiddencomp":
 			c.CompletionOptions.HiddenDefaultCmd = true
 		case "nodescflag":
@@ -277,7 +297,7 @@ func TestCobraGenerators(t *testing.T) {
 		name string
 		tree func() *cspec
 	}{
-		{"comp", compTree()}, {"app", appTree}, {"dash", func() *cspec { return scenarioTree(t, "comp-dashname") }},
+		{"comp", compTree()}, {"hreq", func() *cspec { return scenarioTree(t, "comp-hiddenrequired") }}, {"app", appTree}, {"dash", func() *cspec { return scenarioTree(t, "comp-dashname") }},
 		{"empty", func() *cspec { return &cspec{use: "x"} }},
 	}
 	for _, tr := range trees {
@@ -452,19 +472,29 @@ func TestCobraCompDebugHelpers(t *testing.T) {
 		for _, path := range []string{"", filepath.Join(dir, "d.log"), filepath.Join(dir, "no", "such", "dir.log")} {
 			t.Setenv("BASH_COMP_DEBUG_FILE", path)
 			_ = os.Remove(path)
-			upstream.CompDebug("msg one", toErr)
-			upstream.CompDebugln("msg two", toErr)
-			upstream.CompError("msg three")
-			upstream.CompErrorln("msg four")
+			uerr := captureStderr(t, func() {
+				upstream.CompDebug("msg one", toErr)
+				upstream.CompDebugln("msg two", toErr)
+				upstream.CompError("msg three")
+				upstream.CompErrorln("msg four")
+			})
 			var u []byte
 			if path != "" {
 				u, _ = os.ReadFile(path)
 				_ = os.Remove(path)
 			}
-			ours.CompDebug("msg one", toErr)
-			ours.CompDebugln("msg two", toErr)
-			ours.CompError("msg three")
-			ours.CompErrorln("msg four")
+			oerr := captureStderr(t, func() {
+				ours.CompDebug("msg one", toErr)
+				ours.CompDebugln("msg two", toErr)
+				ours.CompError("msg three")
+				ours.CompErrorln("msg four")
+			})
+			if uerr != oerr {
+				t.Errorf("toErr=%v path=%q: stderr upstream %q, ours %q", toErr, path, uerr, oerr)
+			}
+			if toErr && !strings.Contains(uerr, "msg one") {
+				t.Errorf("toErr=%v: CompDebug wrote nothing to the error stream: %q", toErr, uerr)
+			}
 			var o []byte
 			if path != "" {
 				o, _ = os.ReadFile(path)

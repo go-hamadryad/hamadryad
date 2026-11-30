@@ -248,11 +248,8 @@ func (s *stringToStringValue) Set(val string) error {
 func (s *stringToStringValue) Type() string { return "stringToString" }
 
 // kStartsWithSpace reports whether the record "k=..." starts with a space;
-// an empty key leaves "=" first.
+// an empty key leaves "=" first (DecodeRuneInString yields RuneError, not a space).
 func kStartsWithSpace(k string) bool {
-	if k == "" {
-		return false
-	}
 	r, _ := utf8.DecodeRuneInString(k)
 	return unicode.IsSpace(r)
 }
