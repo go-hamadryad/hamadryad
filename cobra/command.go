@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	flag "github.com/go-hamadryad/hamadryad/pflag"
 )
@@ -184,6 +185,12 @@ type Command struct {
 	helpCommand *Command
 	// helpCommandGroupID is the group id for the helpCommand
 	helpCommandGroupID string
+
+	// lazyKids, when set, adds this command's children on the first read of
+	// them (see kids). Only the default 'completion' command uses it.
+	lazyKids func()
+
+	lazyOnce sync.Once
 
 	// completionCommandGroupID is the group id for the completion command
 	completionCommandGroupID string
@@ -384,7 +391,7 @@ func (c *Command) SetGlobalNormalizationFunc(n func(f *flag.FlagSet, name string
 	c.PersistentFlags().SetNormalizeFunc(n)
 	c.globNormFunc = n
 
-	for _, command := range c.commands {
+	for _, command := range c.kids() {
 		command.SetGlobalNormalizationFunc(n)
 	}
 }
@@ -796,7 +803,7 @@ func (c *Command) findSuggestions(arg string) string {
 
 func (c *Command) findNext(next string) *Command {
 	matches := make([]*Command, 0)
-	for _, cmd := range c.commands {
+	for _, cmd := range c.kids() {
 		if commandNameMatches(cmd.Name(), next) || cmd.HasAlias(next) {
 			cmd.commandCalledAs.name = next
 			return cmd
@@ -861,7 +868,7 @@ func (c *Command) Traverse(args []string) (*Command, []string, error) {
 // SuggestionsFor provides suggestions for the typedName.
 func (c *Command) SuggestionsFor(typedName string) []string {
 	suggestions := []string{}
-	for _, cmd := range c.commands {
+	for _, cmd := range c.kids() {
 		if cmd.IsAvailableCommand() {
 			levenshteinDistance := ld(typedName, cmd.Name(), true)
 			suggestByLevenshtein := levenshteinDistance <= c.SuggestionsMinimumDistance
@@ -1204,6 +1211,10 @@ func (c *Command) checkCommandGroups() {
 			panic(fmt.Sprintf("group id '%s' is not defined for subcommand '%s'", sub.GroupID, sub.CommandPath()))
 		}
 
+		if sub.lazyKids != nil {
+			// Its children are ours and have no group.
+			continue
+		}
 		sub.checkCommandGroups()
 	}
 }
@@ -1310,6 +1321,8 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 func (c *Command) ResetCommands() {
 	c.parent = nil
 	c.commands = nil
+	c.lazyKids = nil
+	c.lazyOnce = sync.Once{}
 	c.helpCommand = nil
 	c.parentsPflags = nil
 }
@@ -1324,15 +1337,23 @@ func (c commandSorterByName) Less(i, j int) bool { return c[i].Name() < c[j].Nam
 // Commands returns a sorted slice of child commands.
 func (c *Command) Commands() []*Command {
 	// do not sort commands if it already sorted or sorting was disabled
+	kids := c.kids() // first: adding the lazy children unsorts the list
 	if EnableCommandSorting && !c.commandsAreSorted {
-		sort.Sort(commandSorterByName(c.commands))
+		sort.Sort(commandSorterByName(kids))
 		c.commandsAreSorted = true
 	}
-	return c.commands
+	return kids
 }
 
 // AddCommand adds one or more commands to this parent command.
 func (c *Command) AddCommand(cmds ...*Command) {
+	_ = c.kids() // the lazily built children come first, as they did
+	c.addCommands(cmds)
+}
+
+// addCommands is AddCommand without the lazy children (the builder of those
+// calls it from inside the sync.Once).
+func (c *Command) addCommands(cmds []*Command) {
 	for i, x := range cmds {
 		if cmds[i] == c {
 			panic("Command can't be a child of itself")
@@ -1343,7 +1364,7 @@ func (c *Command) AddCommand(cmds ...*Command) {
 		if usageLen > c.commandsMaxUseLen {
 			c.commandsMaxUseLen = usageLen
 		}
-		commandPathLen := len(x.CommandPath())
+		commandPathLen := x.commandPathLen()
 		if commandPathLen > c.commandsMaxCommandPathLen {
 			c.commandsMaxCommandPathLen = commandPathLen
 		}
@@ -1367,7 +1388,7 @@ func (c *Command) Groups() []*Group {
 
 // AllChildCommandsHaveGroup returns if all subcommands are assigned to a group
 func (c *Command) AllChildCommandsHaveGroup() bool {
-	for _, sub := range c.commands {
+	for _, sub := range c.kids() {
 		if (sub.IsAvailableCommand() || sub == c.helpCommand) && sub.GroupID == "" {
 			return false
 		}
@@ -1392,18 +1413,34 @@ func (c *Command) AddGroup(groups ...*Group) {
 
 // RemoveCommand removes one or more commands from a parent command.
 func (c *Command) RemoveCommand(cmds ...*Command) {
-	commands := []*Command{}
-main:
-	for _, command := range c.commands {
+	kids := c.kids()
+	removes := false
+	for _, command := range kids {
 		for _, cmd := range cmds {
 			if command == cmd {
-				command.parent = nil
-				continue main
+				removes = true
 			}
 		}
-		commands = append(commands, command)
 	}
-	c.commands = commands
+	if !removes {
+		// Nothing to take out: keep the list (an empty one, not nil, as before).
+		if kids == nil {
+			c.commands = []*Command{}
+		}
+	} else {
+		commands := make([]*Command, 0, len(kids))
+	main:
+		for _, command := range kids {
+			for _, cmd := range cmds {
+				if command == cmd {
+					command.parent = nil
+					continue main
+				}
+			}
+			commands = append(commands, command)
+		}
+		c.commands = commands
+	}
 	// recompute all lengths
 	c.commandsMaxUseLen = 0
 	c.commandsMaxCommandPathLen = 0
@@ -1413,7 +1450,7 @@ main:
 		if usageLen > c.commandsMaxUseLen {
 			c.commandsMaxUseLen = usageLen
 		}
-		commandPathLen := len(command.CommandPath())
+		commandPathLen := command.commandPathLen()
 		if commandPathLen > c.commandsMaxCommandPathLen {
 			c.commandsMaxCommandPathLen = commandPathLen
 		}
@@ -1460,6 +1497,26 @@ func (c *Command) CommandPath() string {
 		return c.Parent().CommandPath() + " " + c.Name()
 	}
 	return c.DisplayName()
+}
+
+// commandPathLen is len(c.CommandPath()) without building the string.
+func (c *Command) commandPathLen() int {
+	if c.HasParent() {
+		return c.parent.commandPathLen() + 1 + len(c.Name())
+	}
+	return len(c.DisplayName())
+}
+
+// kids returns the children of c, adding the lazily built ones first. The
+// builder is set once, while the program starts (a write of the same kind as
+// upstream's AddCommand of the completion command), and run under a sync.Once,
+// so concurrent readers of a started tree build the children once and all see
+// them: a read never races with another read.
+func (c *Command) kids() []*Command {
+	if f := c.lazyKids; f != nil {
+		c.lazyOnce.Do(f)
+	}
+	return c.commands
 }
 
 // DisplayName returns the name to display in help text. Returns command Name()
@@ -1521,7 +1578,7 @@ func (c *Command) DebugFlags() {
 		}
 		c.Println(x.flagErrorBuf)
 		if x.HasSubCommands() {
-			for _, y := range x.commands {
+			for _, y := range x.kids() {
 				debugflags(y)
 			}
 		}
@@ -1592,6 +1649,9 @@ func (c *Command) Runnable() bool {
 
 // HasSubCommands determines if the command has children commands.
 func (c *Command) HasSubCommands() bool {
+	if c.lazyKids != nil {
+		return true // its children are built on first read
+	}
 	return len(c.commands) > 0
 }
 
@@ -1625,7 +1685,7 @@ func (c *Command) IsAdditionalHelpTopicCommand() bool {
 	}
 
 	// if any non-help sub commands are found, the command is not a 'help' command
-	for _, sub := range c.commands {
+	for _, sub := range c.kids() {
 		if !sub.IsAdditionalHelpTopicCommand() {
 			return false
 		}
@@ -1640,7 +1700,7 @@ func (c *Command) IsAdditionalHelpTopicCommand() bool {
 // topics'.
 func (c *Command) HasHelpSubCommands() bool {
 	// return true on the first found available 'help' sub command
-	for _, sub := range c.commands {
+	for _, sub := range c.kids() {
 		if sub.IsAdditionalHelpTopicCommand() {
 			return true
 		}
@@ -1655,7 +1715,7 @@ func (c *Command) HasHelpSubCommands() bool {
 func (c *Command) HasAvailableSubCommands() bool {
 	// return true on the first found available (non deprecated/help/hidden)
 	// sub command
-	for _, sub := range c.commands {
+	for _, sub := range c.kids() {
 		if sub.IsAvailableCommand() {
 			return true
 		}

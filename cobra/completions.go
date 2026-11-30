@@ -16,6 +16,7 @@ package cobra
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -230,15 +231,15 @@ func (d ShellCompDirective) string() string {
 // initCompleteCmd adds a special hidden command that can be used to request custom completions.
 func (c *Command) initCompleteCmd(args []string) {
 	completeCmd := &Command{
-		Use:                   fmt.Sprintf("%s [command-line]", ShellCompRequestCmd),
+		Use:                   ShellCompRequestCmd + " [command-line]",
 		Aliases:               []string{ShellCompNoDescRequestCmd},
 		DisableFlagsInUseLine: true,
 		Hidden:                true,
 		DisableFlagParsing:    true,
 		Args:                  MinimumNArgs(1),
 		Short:                 "Request shell completion choices for the specified command-line",
-		Long: fmt.Sprintf("%[2]s is a special command that is used by the shell completion logic\n%[1]s",
-			"to request completion choices for the specified command-line.", ShellCompRequestCmd),
+		Long: ShellCompRequestCmd + " is a special command that is used by the shell completion logic\n" +
+			"to request completion choices for the specified command-line.",
 		Run: func(cmd *Command, args []string) {
 			finalCmd, completions, directive, err := cmd.getCompletions(args)
 			if err != nil {
@@ -747,7 +748,7 @@ func (c *Command) InitDefaultCompletionCmd(args ...string) {
 		return
 	}
 
-	for _, cmd := range c.commands {
+	for _, cmd := range c.kids() {
 		if cmd.Name() == compCmdName || cmd.HasAlias(compCmdName) {
 			// A completion command is already available
 			return
@@ -758,7 +759,7 @@ func (c *Command) InitDefaultCompletionCmd(args ...string) {
 
 	// Special case to know if there are sub-commands or not.
 	hasSubCommands := false
-	for _, cmd := range c.commands {
+	for _, cmd := range c.kids() {
 		if cmd.Name() != ShellCompRequestCmd && cmd.Name() != helpCommandName {
 			// We found a real sub-command (not 'help' or '__complete')
 			hasSubCommands = true
@@ -795,8 +796,23 @@ See each sub-command's help for details on how to use the generated script.
 		}
 	}
 
+	// The four shell sub-commands (and their flags and long texts) are only
+	// ever read when somebody looks at the children of 'completion': Find
+	// reaching it, help, a tree walk. Building them costs a third of the
+	// allocations of a start-up that never asks, so they are built on the first
+	// read of the children (Command.kids). What the closure reads is fixed
+	// here, where upstream read it.
 	out := c.OutOrStdout()
-	noDesc := c.CompletionOptions.DisableDescriptions
+	rootName := c.Root().Name()
+	disableDesc := c.CompletionOptions.DisableDescriptions
+	completionCmd.lazyKids = func() {
+		c.addCompletionShells(completionCmd, out, rootName, disableDesc, haveNoDescFlag)
+	}
+}
+
+// addCompletionShells adds the bash, zsh, fish and powershell sub-commands to
+// the 'completion' command, as InitDefaultCompletionCmd did eagerly.
+func (c *Command) addCompletionShells(completionCmd *Command, out io.Writer, rootName string, noDesc, haveNoDescFlag bool) {
 	shortDesc := "Generate the autocompletion script for %s"
 	bash := &Command{
 		Use:   "bash",
@@ -821,7 +837,7 @@ To load completions for every new session, execute once:
 	%[1]s completion bash > $(brew --prefix)/etc/bash_completion.d/%[1]s
 
 You will need to start a new shell for this setup to take effect.
-`, c.Root().Name()),
+`, rootName),
 		Args:                  NoArgs,
 		DisableFlagsInUseLine: true,
 		ValidArgsFunction:     NoFileCompletions,
@@ -858,7 +874,7 @@ To load completions for every new session, execute once:
 	%[1]s completion zsh > $(brew --prefix)/share/zsh/site-functions/_%[1]s
 
 You will need to start a new shell for this setup to take effect.
-`, c.Root().Name()),
+`, rootName),
 		Args:              NoArgs,
 		ValidArgsFunction: NoFileCompletions,
 		RunE: func(cmd *Command, args []string) error {
@@ -886,7 +902,7 @@ To load completions for every new session, execute once:
 	%[1]s completion fish > ~/.config/fish/completions/%[1]s.fish
 
 You will need to start a new shell for this setup to take effect.
-`, c.Root().Name()),
+`, rootName),
 		Args:              NoArgs,
 		ValidArgsFunction: NoFileCompletions,
 		RunE: func(cmd *Command, args []string) error {
@@ -908,7 +924,7 @@ To load completions in your current shell session:
 
 To load completions for every new session, add the output of the above command
 to your powershell profile.
-`, c.Root().Name()),
+`, rootName),
 		Args:              NoArgs,
 		ValidArgsFunction: NoFileCompletions,
 		RunE: func(cmd *Command, args []string) error {
@@ -923,7 +939,7 @@ to your powershell profile.
 		powershell.Flags().BoolVar(&noDesc, compCmdNoDescFlagName, compCmdNoDescFlagDefault, compCmdNoDescFlagDesc)
 	}
 
-	completionCmd.AddCommand(bash, zsh, fish, powershell)
+	completionCmd.addCommands([]*Command{bash, zsh, fish, powershell})
 }
 
 func findFlag(cmd *Command, name string) *pflag.Flag {
