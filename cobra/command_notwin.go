@@ -17,4 +17,8 @@
 
 package cobra
 
-var preExecHookFn func(*Command)
+// preExecHook is where Windows refuses to run a command line application
+// that was started by double clicking it in Explorer; other platforms have
+// nothing to do. Upstream keeps a nil function variable here and tests it at
+// the call site; a plain function needs no guard.
+func preExecHook(*Command) {}

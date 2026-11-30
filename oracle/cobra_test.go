@@ -26,6 +26,9 @@ type cflag struct {
 	short    string
 	def      string
 	required bool
+
+	deprecated string // MarkDeprecated message
+	hidden     bool   // MarkHidden
 }
 
 type cspec struct {
@@ -227,6 +230,12 @@ func uaddFlag(c *upstream.Command, fs *uflag.FlagSet, f cflag, persistent bool) 
 	case "count":
 		fs.CountP(f.name, f.short, "a count flag")
 	}
+	if f.deprecated != "" {
+		_ = fs.MarkDeprecated(f.name, f.deprecated)
+	}
+	if f.hidden {
+		_ = fs.MarkHidden(f.name)
+	}
 	if f.required {
 		if persistent {
 			_ = c.MarkPersistentFlagRequired(f.name)
@@ -416,6 +425,12 @@ func oaddFlag(c *ours.Command, fs *oflag.FlagSet, f cflag, persistent bool) {
 	case "count":
 		fs.CountP(f.name, f.short, "a count flag")
 	}
+	if f.deprecated != "" {
+		_ = fs.MarkDeprecated(f.name, f.deprecated)
+	}
+	if f.hidden {
+		_ = fs.MarkHidden(f.name)
+	}
 	if f.required {
 		if persistent {
 			_ = c.MarkPersistentFlagRequired(f.name)
@@ -467,7 +482,6 @@ func boo(name, short string) cflag      { return cflag{kind: "bool", name: name,
 func num(name, short string) cflag      { return cflag{kind: "int", name: name, short: short, def: "7"} }
 func cnt(name, short string) cflag      { return cflag{kind: "count", name: name, short: short} }
 func req(f cflag) cflag                 { f.required = true; return f }
-func kids(c ...*cspec) []*cspec         { return c }
 func argv(a ...string) []string         { return a }
 func cmds(c ...*cspec) []*cspec         { return c }
 func groupsOf(g ...[]string) [][]string { return g }

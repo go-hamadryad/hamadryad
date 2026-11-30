@@ -61,6 +61,8 @@ func uapplyCustoms(c *upstream.Command, custom []string) {
 		case "completiongroup":
 			c.AddGroup(&upstream.Group{ID: "g1", Title: "Group one:"})
 			c.SetCompletionCommandGroupID("g1")
+		case "setin":
+			c.SetIn(strings.NewReader("piped input"))
 		case "globnorm":
 			c.SetGlobalNormalizationFunc(func(_ *uflag.FlagSet, n string) uflag.NormalizedName {
 				return uflag.NormalizedName(strings.ReplaceAll(n, "_", "-"))
@@ -115,6 +117,8 @@ func oapplyCustoms(c *ours.Command, custom []string) {
 		case "completiongroup":
 			c.AddGroup(&ours.Group{ID: "g1", Title: "Group one:"})
 			c.SetCompletionCommandGroupID("g1")
+		case "setin":
+			c.SetIn(strings.NewReader("piped input"))
 		case "globnorm":
 			c.SetGlobalNormalizationFunc(func(_ *oflag.FlagSet, n string) oflag.NormalizedName {
 				return oflag.NormalizedName(strings.ReplaceAll(n, "_", "-"))

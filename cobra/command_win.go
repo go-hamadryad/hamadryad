@@ -23,8 +23,6 @@ import (
 	"time"
 )
 
-var preExecHookFn = preExecHook
-
 func preExecHook(c *Command) {
 	if MousetrapHelpText != "" && startedByExplorer() {
 		c.Print(MousetrapHelpText)

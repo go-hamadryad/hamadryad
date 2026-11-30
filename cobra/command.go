@@ -659,11 +659,10 @@ func hasNoOptDefVal(name string, fs *flag.FlagSet) bool {
 	return flag.NoOptDefVal != ""
 }
 
+// shortHasNoOptDefVal is only called with the one-byte tail of a two-byte
+// argument ("-f" gives "f"), so name is never empty; upstream's empty-name
+// guard was unreachable.
 func shortHasNoOptDefVal(name string, fs *flag.FlagSet) bool {
-	if len(name) == 0 {
-		return false
-	}
-
 	flag := fs.ShorthandLookup(name[:1])
 	if flag == nil {
 		return false
@@ -902,11 +901,9 @@ func (c *Command) ArgsLenAtDash() int {
 	return c.Flags().ArgsLenAtDash()
 }
 
+// execute is only called by ExecuteC, on the command Find or Traverse
+// returned, which is never nil; upstream's nil-receiver guard was unreachable.
 func (c *Command) execute(a []string) (err error) {
-	if c == nil {
-		return fmt.Errorf("called Execute() on a nil Command")
-	}
-
 	if len(c.Deprecated) > 0 {
 		c.Printf("Command %q is deprecated, %s\n", c.Name(), c.Deprecated)
 	}
@@ -1092,9 +1089,7 @@ func (c *Command) ExecuteC() (cmd *Command, err error) {
 	}
 
 	// windows hook
-	if preExecHookFn != nil {
-		preExecHookFn(c)
-	}
+	preExecHook(c)
 
 	// initialize help at the last point to allow for user overriding
 	c.InitDefaultHelpCmd()
@@ -1123,10 +1118,10 @@ func (c *Command) ExecuteC() (cmd *Command, err error) {
 		cmd, flags, err = c.Find(args)
 	}
 	if err != nil {
-		// If found parse to a subcommand and then failed, talk about the subcommand
-		if cmd != nil {
-			c = cmd
-		}
+		// The only error Find reports with a command is the root's unknown
+		// command (legacyArgs), and Traverse reports none, so c is the command
+		// to talk about; upstream switched to cmd when it was non-nil, which
+		// is c itself.
 		if !c.SilenceErrors {
 			c.PrintErrln(c.ErrPrefix(), err.Error())
 			c.PrintErrf("Run '%v --help' for usage.\n", c.CommandPath())
@@ -1277,10 +1272,8 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 				if e != nil {
 					return nil, ShellCompDirectiveNoFileComp
 				}
-				if cmd == nil {
-					// Root help command.
-					cmd = c.Root()
-				}
+				// Find never returns a nil command without an error, so with no
+				// args cmd is the root: the root help command.
 				for _, subCmd := range cmd.Commands() {
 					if subCmd.IsAvailableCommand() || subCmd == cmd.helpCommand {
 						if strings.HasPrefix(subCmd.Name(), toComplete) {
@@ -1683,15 +1676,22 @@ func (c *Command) GlobalNormalizationFunc() func(f *flag.FlagSet, name string) f
 	return c.globNormFunc
 }
 
+// errBuf is the buffer that collects the output of the command's flag sets,
+// made on first use. Upstream repeats the nil check at the five places that
+// need it; here it has one home.
+func (c *Command) errBuf() *bytes.Buffer {
+	if c.flagErrorBuf == nil {
+		c.flagErrorBuf = new(bytes.Buffer)
+	}
+	return c.flagErrorBuf
+}
+
 // Flags returns the complete FlagSet that applies
 // to this command (local and persistent declared here and by all parents).
 func (c *Command) Flags() *flag.FlagSet {
 	if c.flags == nil {
 		c.flags = flag.NewFlagSet(c.DisplayName(), flag.ContinueOnError)
-		if c.flagErrorBuf == nil {
-			c.flagErrorBuf = new(bytes.Buffer)
-		}
-		c.flags.SetOutput(c.flagErrorBuf)
+		c.flags.SetOutput(c.errBuf())
 	}
 
 	return c.flags
@@ -1718,10 +1718,7 @@ func (c *Command) LocalFlags() *flag.FlagSet {
 
 	if c.lflags == nil {
 		c.lflags = flag.NewFlagSet(c.DisplayName(), flag.ContinueOnError)
-		if c.flagErrorBuf == nil {
-			c.flagErrorBuf = new(bytes.Buffer)
-		}
-		c.lflags.SetOutput(c.flagErrorBuf)
+		c.lflags.SetOutput(c.errBuf())
 	}
 	c.lflags.SortFlags = c.Flags().SortFlags
 	if c.globNormFunc != nil {
@@ -1746,10 +1743,7 @@ func (c *Command) InheritedFlags() *flag.FlagSet {
 
 	if c.iflags == nil {
 		c.iflags = flag.NewFlagSet(c.DisplayName(), flag.ContinueOnError)
-		if c.flagErrorBuf == nil {
-			c.flagErrorBuf = new(bytes.Buffer)
-		}
-		c.iflags.SetOutput(c.flagErrorBuf)
+		c.iflags.SetOutput(c.errBuf())
 	}
 
 	local := c.LocalFlags()
@@ -1775,10 +1769,7 @@ func (c *Command) NonInheritedFlags() *flag.FlagSet {
 func (c *Command) PersistentFlags() *flag.FlagSet {
 	if c.pflags == nil {
 		c.pflags = flag.NewFlagSet(c.DisplayName(), flag.ContinueOnError)
-		if c.flagErrorBuf == nil {
-			c.flagErrorBuf = new(bytes.Buffer)
-		}
-		c.pflags.SetOutput(c.flagErrorBuf)
+		c.pflags.SetOutput(c.errBuf())
 	}
 	return c.pflags
 }
@@ -1870,10 +1861,7 @@ func (c *Command) ParseFlags(args []string) error {
 		return nil
 	}
 
-	if c.flagErrorBuf == nil {
-		c.flagErrorBuf = new(bytes.Buffer)
-	}
-	beforeErrorBufLen := c.flagErrorBuf.Len()
+	beforeErrorBufLen := c.errBuf().Len()
 	c.mergePersistentFlags()
 
 	// do it here after merging all flags and just before parse
