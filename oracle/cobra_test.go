@@ -29,6 +29,7 @@ type cflag struct {
 
 	deprecated string // MarkDeprecated message
 	hidden     bool   // MarkHidden
+	noOpt      string // NoOptDefVal
 }
 
 type cspec struct {
@@ -60,6 +61,7 @@ type cspec struct {
 	groupID      string   // GroupID given to this command once added
 	noCompletion bool     // CompletionOptions.DisableDefaultCmd
 	execFrom     string   // run ExecuteC on this first-level sub command, not on the root
+	comp         []string // completion set-up by name, applied once the flags exist, see applyComp
 
 	silenceUsage, silenceErrors, traverse, hidden, noFlagParse bool
 	noFlagsInUse, noSuggestions, whitelistUnknown              bool
@@ -139,6 +141,7 @@ func ubuild(s *cspec, log *strings.Builder) *upstream.Command {
 	for _, g := range s.oneReq {
 		c.MarkFlagsOneRequired(g...)
 	}
+	uapplyComp(c, s.comp)
 	if s.flagErrFunc {
 		c.SetFlagErrorFunc(func(cmd *upstream.Command, err error) error {
 			return fmt.Errorf("custom flag error from %s: %w", cmd.Name(), err)
@@ -233,6 +236,9 @@ func uaddFlag(c *upstream.Command, fs *uflag.FlagSet, f cflag, persistent bool) 
 	case "count":
 		fs.CountP(f.name, f.short, "a count flag")
 	}
+	if f.noOpt != "" {
+		fs.Lookup(f.name).NoOptDefVal = f.noOpt
+	}
 	if f.deprecated != "" {
 		_ = fs.MarkDeprecated(f.name, f.deprecated)
 	}
@@ -262,7 +268,9 @@ func urun(s *cspec, argv []string) (o coutcome) {
 	var out, errb bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&errb)
-	root.SetArgs(argv)
+	// A copy: completion rewrites its argument slice in place, and the other
+	// package would then run on the rewritten arguments.
+	root.SetArgs(append([]string{}, argv...))
 	var cmd *upstream.Command
 	var err error
 	from := root
@@ -341,6 +349,7 @@ func obuild(s *cspec, log *strings.Builder) *ours.Command {
 	for _, g := range s.oneReq {
 		c.MarkFlagsOneRequired(g...)
 	}
+	oapplyComp(c, s.comp)
 	if s.flagErrFunc {
 		c.SetFlagErrorFunc(func(cmd *ours.Command, err error) error {
 			return fmt.Errorf("custom flag error from %s: %w", cmd.Name(), err)
@@ -435,6 +444,9 @@ func oaddFlag(c *ours.Command, fs *oflag.FlagSet, f cflag, persistent bool) {
 	case "count":
 		fs.CountP(f.name, f.short, "a count flag")
 	}
+	if f.noOpt != "" {
+		fs.Lookup(f.name).NoOptDefVal = f.noOpt
+	}
 	if f.deprecated != "" {
 		_ = fs.MarkDeprecated(f.name, f.deprecated)
 	}
@@ -464,7 +476,7 @@ func orun(s *cspec, argv []string) (o coutcome) {
 	var out, errb bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&errb)
-	root.SetArgs(argv)
+	root.SetArgs(append([]string{}, argv...))
 	var cmd *ours.Command
 	var err error
 	from := root
