@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.3.0 pre-built help](https://img.shields.io/badge/status-v0.3.0%20pre--built%20help-orange.svg)](https://go-hamadryad.github.io/docs/status/)
+[![status: v0.4.0 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.0%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -22,6 +22,30 @@ whose command tree is pre-built at compile time into static tables.**
 > into the root (our pflag has none), and on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
 > third-party dependencies. The `doc` generators are not ported.
+
+## v0.4.0: fewer allocations at start-up
+
+The four shell sub-commands of the `completion` command (bash, zsh, fish,
+powershell), with their flags and long texts, were built at every start-up and read
+by almost no run. They are now built on the first read of the children, so `Find`,
+help, `Commands()` and a tree walk see the same tree as before. `__complete`'s Use
+and Long are constants, and `AddCommand`/`RemoveCommand` take the command-path length
+without building the string.
+
+- **No write on read.** A first version cached `CommandPath`; a write on read makes
+  concurrent reads of one tree race, which upstream's do not, so the cache was
+  removed. The lazy children are built under a `sync.Once` per command. A `-race`
+  test (`TestConcurrentReadsOfOneTreeDoNotRace`) reads the path and the children of
+  one executed tree from 8 goroutines.
+- **Allocations** (exact; fwimg, one `RootCmd` plus one run), v0.3.0 to v0.4.0:
+  `--version` 225 to 164 (-27 %), `info` 212 to 151 (-29 %), `--help` 536 to 515.
+  CI, `RootCmd` / `RootCmd`+`--help`: replystamp 25 / 161 to 24 / 103, lz4c
+  14 / 100 to 14 / 97.
+- **Wall time is within the A/A floor, not slower** (CI run
+  [46506608058](https://github.com/go-hamadryad/hamadryad/actions/runs/46506608058),
+  400 interleaved rounds, `--version` medians in µs): fwimg 1253 (v0.3.0), 1247
+  (v0.4.0), 1241 (v0.4.0 again); replystamp 2102, 2086, 2106; lz4c 1671, 1679, 1675.
+  The gain is the allocation count, which a larger host program pays for in GC.
 
 ## `hamadryad gen` (v0.3.0): pre-built help and usage
 
