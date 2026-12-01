@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	flag "github.com/go-hamadryad/hamadryad/pflag"
 )
@@ -186,11 +187,14 @@ type Command struct {
 	// helpCommandGroupID is the group id for the helpCommand
 	helpCommandGroupID string
 
-	// lazyKids, when set, adds this command's children on the first read of
-	// them (see kids). Only the default 'completion' command uses it.
-	lazyKids func()
-
-	lazyOnce sync.Once
+	// lazy, when set, adds this command's children on the first read of them
+	// (see kids). Only the default 'completion' command uses it. It is a pointer
+	// so that a Command holds no lock value: copying one stays legal for go vet.
+	lazy *lazyState
+	// lazyDone is set on the owner when its children were added. A copy taken
+	// before that has it false and so still lacks them (kids adds them); one
+	// taken after has them in its own list, whatever the owner did since.
+	lazyDone bool
 
 	// completionCommandGroupID is the group id for the completion command
 	completionCommandGroupID string
@@ -1211,10 +1215,6 @@ func (c *Command) checkCommandGroups() {
 			panic(fmt.Sprintf("group id '%s' is not defined for subcommand '%s'", sub.GroupID, sub.CommandPath()))
 		}
 
-		if sub.lazyKids != nil {
-			// Its children are ours and have no group.
-			continue
-		}
 		sub.checkCommandGroups()
 	}
 }
@@ -1321,8 +1321,10 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 func (c *Command) ResetCommands() {
 	c.parent = nil
 	c.commands = nil
-	c.lazyKids = nil
-	c.lazyOnce = sync.Once{}
+	if ls := c.lazy; ls != nil && c == ls.owner {
+		ls.dead.Store(true) // a copy taken before still reads the shells, not the owner
+	}
+	c.lazy = nil
 	c.helpCommand = nil
 	c.parentsPflags = nil
 }
@@ -1347,13 +1349,16 @@ func (c *Command) Commands() []*Command {
 
 // AddCommand adds one or more commands to this parent command.
 func (c *Command) AddCommand(cmds ...*Command) {
+	c.detach()
 	_ = c.kids() // the lazily built children come first, as they did
-	c.addCommands(cmds)
+	c.addCommands(cmds, -1)
 }
 
 // addCommands is AddCommand without the lazy children (the builder of those
-// calls it from inside the sync.Once).
-func (c *Command) addCommands(cmds []*Command) {
+// calls it from inside the sync.Once). parentPathLen, when not negative, is the
+// length of c's command path to use for the children, where it was taken when
+// the children were meant to be added.
+func (c *Command) addCommands(cmds []*Command, parentPathLen int) {
 	for i, x := range cmds {
 		if cmds[i] == c {
 			panic("Command can't be a child of itself")
@@ -1364,7 +1369,12 @@ func (c *Command) addCommands(cmds []*Command) {
 		if usageLen > c.commandsMaxUseLen {
 			c.commandsMaxUseLen = usageLen
 		}
-		commandPathLen := x.commandPathLen()
+		commandPathLen := 0
+		if parentPathLen >= 0 {
+			commandPathLen = parentPathLen + 1 + len(x.Name())
+		} else {
+			commandPathLen = x.commandPathLen()
+		}
 		if commandPathLen > c.commandsMaxCommandPathLen {
 			c.commandsMaxCommandPathLen = commandPathLen
 		}
@@ -1413,6 +1423,7 @@ func (c *Command) AddGroup(groups ...*Group) {
 
 // RemoveCommand removes one or more commands from a parent command.
 func (c *Command) RemoveCommand(cmds ...*Command) {
+	c.detach()
 	kids := c.kids()
 	removes := false
 	for _, command := range kids {
@@ -1507,16 +1518,48 @@ func (c *Command) commandPathLen() int {
 	return len(c.DisplayName())
 }
 
+// lazyState builds the children of one command on the first read of them.
+type lazyState struct {
+	once   sync.Once
+	built  atomic.Bool
+	dead   atomic.Bool // the owner was reset: the children are no longer its own
+	build  func()      // runs once, adds the children to owner and sets shells
+	owner  *Command
+	shells []*Command
+}
+
+// detach gives a copy of a lazy command its own children and drops the
+// laziness, before the copy is written to. The owner never detaches.
+func (c *Command) detach() {
+	if ls := c.lazy; ls != nil && c != ls.owner {
+		c.commands = c.kids()
+		c.lazy = nil
+	}
+}
+
 // kids returns the children of c, adding the lazily built ones first. The
 // builder is set once, while the program starts (a write of the same kind as
 // upstream's AddCommand of the completion command), and run under a sync.Once,
 // so concurrent readers of a started tree build the children once and all see
-// them: a read never races with another read.
+// them: a read never writes a Command.
+//
+// A Command copied by value before the first read shares the laziness: the
+// children are built once, on the original, and the copy sees them (upstream's
+// copy holds the same four) followed by what was added to the copy.
 func (c *Command) kids() []*Command {
-	if f := c.lazyKids; f != nil {
-		c.lazyOnce.Do(f)
+	ls := c.lazy
+	if ls == nil {
+		return c.commands
 	}
-	return c.commands
+	ls.once.Do(ls.build)
+	if c == ls.owner || c.lazyDone {
+		return c.commands
+	}
+	fresh := append(append([]*Command(nil), ls.shells...), c.commands...)
+	if EnableCommandSorting {
+		sort.Sort(commandSorterByName(fresh)) // as Commands() leaves a sorted list
+	}
+	return fresh
 }
 
 // DisplayName returns the name to display in help text. Returns command Name()
@@ -1649,10 +1692,10 @@ func (c *Command) Runnable() bool {
 
 // HasSubCommands determines if the command has children commands.
 func (c *Command) HasSubCommands() bool {
-	if c.lazyKids != nil {
+	if ls := c.lazy; ls != nil && !ls.built.Load() {
 		return true // its children are built on first read
 	}
-	return len(c.commands) > 0
+	return len(c.kids()) > 0
 }
 
 // IsAvailableCommand determines if a command is available as a non-help command
