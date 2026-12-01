@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.4.0 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.0%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.4.1 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.1%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -32,11 +32,20 @@ help, `Commands()` and a tree walk see the same tree as before. `__complete`'s U
 and Long are constants, and `AddCommand`/`RemoveCommand` take the command-path length
 without building the string.
 
-- **No write on read.** A first version cached `CommandPath`; a write on read makes
-  concurrent reads of one tree race, which upstream's do not, so the cache was
-  removed. The lazy children are built under a `sync.Once` per command. A `-race`
-  test (`TestConcurrentReadsOfOneTreeDoNotRace`) reads the path and the children of
-  one executed tree from 8 goroutines.
+- **Concurrent reads are race-free.** A first version cached `CommandPath`; a write
+  on read makes concurrent reads of one tree race, which upstream's do not, so the
+  cache was removed. The lazy children are built under a `sync.Once` per command. A
+  `-race` test (`TestConcurrentReadsOfOneTreeDoNotRace`) reads the path and the
+  children of one executed tree from 8 goroutines. One case still races: copying the
+  `completion` command by value while another goroutine makes its first read
+  ([#22](https://github.com/go-hamadryad/hamadryad/issues/22)).
+- **v0.4.1 fixes four fidelity defects of v0.4.0** that an adversarial review found
+  against upstream: `HasSubCommands` after every shell is removed, the command-group
+  check under completion, copying the `completion` command by value (`go vet`
+  copylocks, and a copy now sees the shells as upstream's does), and the shells'
+  `CommandPathPadding` after a root rename. Allocations (fwimg: build / `--version`
+  / `--help` / `info`): v0.3.0 113 / 225 / 536 / 212, v0.4.0 111 / 164 / 515 / 151,
+  v0.4.1 111 / 165 / 517 / 152.
 - **Allocations** (exact; fwimg, one `RootCmd` plus one run), v0.3.0 to v0.4.0:
   `--version` 225 to 164 (-27 %), `info` 212 to 151 (-29 %), `--help` 536 to 515.
   CI, `RootCmd` / `RootCmd`+`--help`: replystamp 25 / 161 to 24 / 103, lz4c
