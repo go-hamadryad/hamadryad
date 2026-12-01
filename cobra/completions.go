@@ -805,14 +805,23 @@ See each sub-command's help for details on how to use the generated script.
 	out := c.OutOrStdout()
 	rootName := c.Root().Name()
 	disableDesc := c.CompletionOptions.DisableDescriptions
-	completionCmd.lazyKids = func() {
-		c.addCompletionShells(completionCmd, out, rootName, disableDesc, haveNoDescFlag)
+	// The length of the path the shells' parent has now is what upstream's
+	// AddCommand saw (CommandPathPadding): a later rename of the root must not
+	// change it.
+	pathLen := completionCmd.commandPathLen()
+	ls := &lazyState{owner: completionCmd}
+	ls.build = func() {
+		shells := c.completionShells(out, rootName, disableDesc, haveNoDescFlag)
+		ls.shells = shells
+		completionCmd.addCommands(shells, pathLen)
+		ls.built.Store(true)
 	}
+	completionCmd.lazy = ls
 }
 
-// addCompletionShells adds the bash, zsh, fish and powershell sub-commands to
-// the 'completion' command, as InitDefaultCompletionCmd did eagerly.
-func (c *Command) addCompletionShells(completionCmd *Command, out io.Writer, rootName string, noDesc, haveNoDescFlag bool) {
+// completionShells makes the bash, zsh, fish and powershell sub-commands of the
+// 'completion' command, as InitDefaultCompletionCmd did eagerly.
+func (c *Command) completionShells(out io.Writer, rootName string, noDesc, haveNoDescFlag bool) []*Command {
 	shortDesc := "Generate the autocompletion script for %s"
 	bash := &Command{
 		Use:   "bash",
@@ -939,7 +948,7 @@ to your powershell profile.
 		powershell.Flags().BoolVar(&noDesc, compCmdNoDescFlagName, compCmdNoDescFlagDefault, compCmdNoDescFlagDesc)
 	}
 
-	completionCmd.addCommands([]*Command{bash, zsh, fish, powershell})
+	return []*Command{bash, zsh, fish, powershell}
 }
 
 func findFlag(cmd *Command, name string) *pflag.Flag {

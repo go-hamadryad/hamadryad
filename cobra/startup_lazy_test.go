@@ -35,8 +35,8 @@ func TestCompletionShellsBuiltOnFirstRead(t *testing.T) {
 	if comp == nil {
 		t.Fatal("no completion command")
 	}
-	if comp.lazyKids == nil || len(comp.commands) != 0 {
-		t.Fatalf("a plain run built the shells: lazy=%v kids=%d", comp.lazyKids != nil, len(comp.commands))
+	if comp.lazy == nil || comp.lazy.built.Load() || len(comp.commands) != 0 {
+		t.Fatalf("a plain run built the shells: lazy=%v kids=%d", comp.lazy != nil, len(comp.commands))
 	}
 	if !comp.HasSubCommands() {
 		t.Error("HasSubCommands false before the first read")
