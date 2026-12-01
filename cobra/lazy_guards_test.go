@@ -80,6 +80,60 @@ func TestShellPathPaddingIgnoresALaterRename(t *testing.T) {
 	}
 }
 
+func childNames(cs []*Command) string {
+	s := ""
+	for _, c := range cs {
+		s += c.Name() + " "
+	}
+	return s
+}
+
+// A copy taken after the first read keeps its own list, whatever the owner
+// did to its own since: no shell is added a second time.
+func TestCopyAfterOwnerChangedItsListKeepsItsOwn(t *testing.T) {
+	comp := lazyCompletion(t)
+	comp.RemoveCommand(comp.Commands()[0]) // bash
+	cp := *comp
+	if got := childNames(cp.Commands()); got != "fish powershell zsh " {
+		t.Errorf("copy after removing bash: %q", got)
+	}
+	comp2 := lazyCompletion(t)
+	comp2.AddCommand(&Command{Use: "aaa", Run: func(*Command, []string) {}})
+	_ = comp2.Commands()
+	cp2 := *comp2
+	if got := childNames(cp2.Commands()); got != "aaa bash fish powershell zsh " {
+		t.Errorf("copy after adding aaa: %q", got)
+	}
+}
+
+// A copy taken before the first read lists its children sorted on every call.
+func TestEarlyCopySortedOnEveryCall(t *testing.T) {
+	comp := lazyCompletion(t)
+	cp := *comp
+	for i := 0; i < 2; i++ {
+		if got := childNames(cp.Commands()); got != "bash fish powershell zsh " {
+			t.Errorf("call %d: %q", i, got)
+		}
+	}
+}
+
+// The owner's reset before the first read leaves it empty: a copy taken
+// before still reads the four shells, and the owner does not get them back.
+func TestResetOwnerThenEarlyCopyReads(t *testing.T) {
+	comp := lazyCompletion(t)
+	cp := *comp
+	comp.ResetCommands()
+	if got := childNames(cp.Commands()); got != "bash fish powershell zsh " {
+		t.Errorf("copy: %q", got)
+	}
+	if n := len(comp.Commands()); n != 0 {
+		t.Errorf("owner got %d children back after ResetCommands", n)
+	}
+	if cp.Commands()[0].Parent() != comp {
+		t.Error("the shells' parent is not the owner")
+	}
+}
+
 // A command without laziness returns exactly what was added to it.
 func TestPlainCommandKidsAreItsOwn(t *testing.T) {
 	root, sub := lazyRoot()

@@ -191,6 +191,10 @@ type Command struct {
 	// (see kids). Only the default 'completion' command uses it. It is a pointer
 	// so that a Command holds no lock value: copying one stays legal for go vet.
 	lazy *lazyState
+	// lazyDone is set on the owner when its children were added. A copy taken
+	// before that has it false and so still lacks them (kids adds them); one
+	// taken after has them in its own list, whatever the owner did since.
+	lazyDone bool
 
 	// completionCommandGroupID is the group id for the completion command
 	completionCommandGroupID string
@@ -1317,6 +1321,9 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 func (c *Command) ResetCommands() {
 	c.parent = nil
 	c.commands = nil
+	if ls := c.lazy; ls != nil && c == ls.owner {
+		ls.dead.Store(true) // a copy taken before still reads the shells, not the owner
+	}
 	c.lazy = nil
 	c.helpCommand = nil
 	c.parentsPflags = nil
@@ -1515,7 +1522,8 @@ func (c *Command) commandPathLen() int {
 type lazyState struct {
 	once   sync.Once
 	built  atomic.Bool
-	build  func() // runs once, adds the children to owner and sets shells
+	dead   atomic.Bool // the owner was reset: the children are no longer its own
+	build  func()      // runs once, adds the children to owner and sets shells
 	owner  *Command
 	shells []*Command
 }
@@ -1544,13 +1552,14 @@ func (c *Command) kids() []*Command {
 		return c.commands
 	}
 	ls.once.Do(ls.build)
-	if c == ls.owner || len(ls.shells) == 0 {
+	if c == ls.owner || c.lazyDone {
 		return c.commands
 	}
-	if len(c.commands) >= len(ls.shells) && c.commands[0] == ls.shells[0] {
-		return c.commands
+	fresh := append(append([]*Command(nil), ls.shells...), c.commands...)
+	if EnableCommandSorting {
+		sort.Sort(commandSorterByName(fresh)) // as Commands() leaves a sorted list
 	}
-	return append(append([]*Command(nil), ls.shells...), c.commands...)
+	return fresh
 }
 
 // DisplayName returns the name to display in help text. Returns command Name()

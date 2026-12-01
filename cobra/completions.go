@@ -813,7 +813,16 @@ See each sub-command's help for details on how to use the generated script.
 	ls.build = func() {
 		shells := c.completionShells(out, rootName, disableDesc, haveNoDescFlag)
 		ls.shells = shells
-		completionCmd.addCommands(shells, pathLen)
+		if ls.dead.Load() {
+			// The owner was reset before anyone read: only copies taken before
+			// still look for the shells, and the owner stays empty.
+			for _, s := range shells {
+				s.parent = completionCmd
+			}
+		} else {
+			completionCmd.addCommands(shells, pathLen)
+			completionCmd.lazyDone = true
+		}
 		ls.built.Store(true)
 	}
 	completionCmd.lazy = ls
