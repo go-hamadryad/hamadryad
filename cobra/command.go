@@ -1439,7 +1439,10 @@ func (c *Command) RemoveCommand(cmds ...*Command) {
 			c.commands = []*Command{}
 		}
 	} else {
-		commands := make([]*Command, 0, len(kids))
+		// Grown by append from empty, as upstream's: the capacity decides whether
+		// a by-value copy's later AddCommand shares the original's array, so an
+		// exact-size make would differ (oracle TestRemoveThenCopyAppendKeepsOwnChild).
+		commands := []*Command{}
 	main:
 		for _, command := range kids {
 			for _, cmd := range cmds {
