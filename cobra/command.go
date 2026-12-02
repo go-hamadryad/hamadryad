@@ -568,33 +568,30 @@ const minUsagePadding = 25
 
 // UsagePadding return padding for the usage.
 func (c *Command) UsagePadding() int {
-	if c.parent == nil {
+	if c.parent == nil || minUsagePadding > c.parent.commandsMaxUseLen {
 		return minUsagePadding
 	}
-	n, _, _ := c.parent.maxLens()
-	return max(n, minUsagePadding)
+	return c.parent.commandsMaxUseLen
 }
 
 const minCommandPathPadding = 11
 
 // CommandPathPadding return padding for the command path.
 func (c *Command) CommandPathPadding() int {
-	if c.parent == nil {
+	if c.parent == nil || minCommandPathPadding > c.parent.commandsMaxCommandPathLen {
 		return minCommandPathPadding
 	}
-	_, n, _ := c.parent.maxLens()
-	return max(n, minCommandPathPadding)
+	return c.parent.commandsMaxCommandPathLen
 }
 
 const minNamePadding = 11
 
 // NamePadding returns padding for the name.
 func (c *Command) NamePadding() int {
-	if c.parent == nil {
+	if c.parent == nil || minNamePadding > c.parent.commandsMaxNameLen {
 		return minNamePadding
 	}
-	_, _, n := c.parent.maxLens()
-	return max(n, minNamePadding)
+	return c.parent.commandsMaxNameLen
 }
 
 // UsageTemplate returns usage template for the command.
@@ -1538,24 +1535,12 @@ type lazyState struct {
 	// Commands(): from then on every walk sees the sorted order, the walks of
 	// copies too (they shared the owner's backing array).
 	readSorted atomic.Bool
-	// The owner's commandsMax* as upstream's AddCommand of the shells left them.
-	maxUse, maxPath, maxName int
 }
 
-// measure sets the max lengths as addCommands would have for the shells, with
-// parentPathLen the length of the owner's command path when they were meant to
-// be added.
-func (ls *lazyState) measure(parentPathLen int) {
-	for _, x := range ls.shells {
-		ls.maxUse = max(ls.maxUse, len(x.Use))
-		ls.maxPath = max(ls.maxPath, parentPathLen+1+len(x.Name()))
-		ls.maxName = max(ls.maxName, len(x.Name()))
-	}
-}
-
-// detach gives a lazy command (the owner or a copy) its own children and max
-// lengths and drops the laziness, before it is written to. Copies taken before
-// keep reading the shared shells.
+// detach gives a lazy command (the owner or a copy) its own children and drops
+// the laziness, before it is written to. Copies taken before keep reading the
+// shared shells. The max lengths need nothing: they were written on the owner
+// where upstream's AddCommand wrote them (InitDefaultCompletionCmd).
 func (c *Command) detach() {
 	ls := c.lazy
 	if ls == nil {
@@ -1565,21 +1550,7 @@ func (c *Command) detach() {
 	if len(c.commands) > 0 && ls.readSorted.Load() {
 		c.commandsAreSorted = true
 	}
-	c.commandsMaxUseLen = max(c.commandsMaxUseLen, ls.maxUse)
-	c.commandsMaxCommandPathLen = max(c.commandsMaxCommandPathLen, ls.maxPath)
-	c.commandsMaxNameLen = max(c.commandsMaxNameLen, ls.maxName)
 	c.lazy = nil
-}
-
-// maxLens returns c's commandsMax* fields, or, while c is lazy, the ones its
-// shells give it (the build does not write them on c).
-func (c *Command) maxLens() (use, path, name int) {
-	if ls := c.lazy; ls != nil && ls.built.Load() {
-		return max(c.commandsMaxUseLen, ls.maxUse),
-			max(c.commandsMaxCommandPathLen, ls.maxPath),
-			max(c.commandsMaxNameLen, ls.maxName)
-	}
-	return c.commandsMaxUseLen, c.commandsMaxCommandPathLen, c.commandsMaxNameLen
 }
 
 // kids returns the children of c, the lazily built ones included. The builder

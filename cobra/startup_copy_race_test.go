@@ -101,8 +101,13 @@ func TestLazyShellsPaddingMatchesEagerAdd(t *testing.T) {
 	if got != want {
 		t.Fatalf("lazy paddings %v, want %v", got, want)
 	}
-	if comp.commandsMaxCommandPathLen != 0 || len(comp.commands) != 0 {
-		t.Fatal("the first read wrote the completion command")
+	if len(comp.commands) != 0 {
+		t.Fatal("the first read wrote the completion command's children")
+	}
+	for i, k := range comp.lazy.shells {
+		if k.Use != completionShellUses[i] {
+			t.Fatalf("shell %d has Use %q, the lengths were taken from %q", i, k.Use, completionShellUses[i])
+		}
 	}
 
 	comp.AddCommand(&Command{Use: "extra-long-shell-name", Run: func(*Command, []string) {}})
