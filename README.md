@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.4.1 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.1%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.4.2 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.2%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -36,9 +36,19 @@ without building the string.
   on read makes concurrent reads of one tree race, which upstream's do not, so the
   cache was removed. The lazy children are built under a `sync.Once` per command. A
   `-race` test (`TestConcurrentReadsOfOneTreeDoNotRace`) reads the path and the
-  children of one executed tree from 8 goroutines. One case still races: copying the
-  `completion` command by value while another goroutine makes its first read
-  ([#22](https://github.com/go-hamadryad/hamadryad/issues/22)).
+  children of one executed tree from 8 goroutines. Since v0.4.2 the first read writes
+  no `Command` either: the shells are built into the lazy state, and the padding
+  lengths are written on the `completion` command when it is set up, as upstream's
+  `AddCommand` wrote them. Copying that command by value while another goroutine
+  makes its first read no longer races
+  ([#22](https://github.com/go-hamadryad/hamadryad/issues/22), `TestCopyDuringFirstReadDoesNotRace`).
+- **v0.4.2 fixes that race and two fidelity gaps against upstream** that main also
+  had: padding after `ResetCommands` of the `completion` command (before or after its
+  first read), and the order of the shells under `EnableCommandSorting` toggles and
+  copies. Two adversarial reviews compared every sequence of up to four operations
+  on the `completion` command and its copies with upstream: 767 sequences differed
+  in v0.4.1, 2 in v0.4.2, and none of those 2 is new in v0.4.2. Start-ups that never read the
+  `completion` command's children run the same code as in v0.4.1.
 - **v0.4.1 fixes four fidelity defects of v0.4.0** that an adversarial review found
   against upstream: `HasSubCommands` after every shell is removed, the command-group
   check under completion, copying the `completion` command by value (`go vet`
