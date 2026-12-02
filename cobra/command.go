@@ -1424,34 +1424,22 @@ func (c *Command) AddGroup(groups ...*Group) {
 // RemoveCommand removes one or more commands from a parent command.
 func (c *Command) RemoveCommand(cmds ...*Command) {
 	c.detach()
-	kids := c.kids()
-	removes := false
-	for _, command := range kids {
+	// Always a new list, grown by append from empty, as upstream's, even when
+	// nothing is removed: whether a by-value copy taken before shares the array
+	// with the original (its AddCommand, the original's in-place sort) depends on
+	// it (oracle TestRemoveThenCopyAppendKeepsOwnChild, TestNoOpRemoveUnsharesCopy).
+	commands := []*Command{}
+main:
+	for _, command := range c.kids() {
 		for _, cmd := range cmds {
 			if command == cmd {
-				removes = true
+				command.parent = nil
+				continue main
 			}
 		}
+		commands = append(commands, command)
 	}
-	if !removes {
-		// Nothing to take out: keep the list (an empty one, not nil, as before).
-		if kids == nil {
-			c.commands = []*Command{}
-		}
-	} else {
-		commands := make([]*Command, 0, len(kids))
-	main:
-		for _, command := range kids {
-			for _, cmd := range cmds {
-				if command == cmd {
-					command.parent = nil
-					continue main
-				}
-			}
-			commands = append(commands, command)
-		}
-		c.commands = commands
-	}
+	c.commands = commands
 	// recompute all lengths
 	c.commandsMaxUseLen = 0
 	c.commandsMaxCommandPathLen = 0
