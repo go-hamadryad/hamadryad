@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.4.2 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.2%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.4.3 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.3%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -49,6 +49,14 @@ without building the string.
   on the `completion` command and its copies with upstream: 767 sequences differed
   in v0.4.1, 2 in v0.4.2, and none of those 2 is new in v0.4.2. Start-ups that never read the
   `completion` command's children run the same code as in v0.4.1.
+- **v0.4.3 closes those last 2 sequences.** `RemoveCommand` now builds a new list
+  from empty on every call, as upstream does, even when nothing is removed, so a
+  command copied by value no longer shares its original's children array
+  ([#26](https://github.com/go-hamadryad/hamadryad/pull/26)). The same comparison
+  finds 0 differing sequences of up to five operations. That costs up to 2
+  allocations at start-up (root with 1 to 5 children plus one `Execute`: 36→38,
+  39→41, 41→42; 23→22 with no children), because the old fast path kept the list
+  where upstream builds a new one.
 - **v0.4.1 fixes four fidelity defects of v0.4.0** that an adversarial review found
   against upstream: `HasSubCommands` after every shell is removed, the command-group
   check under completion, copying the `completion` command by value (`go vet`
