@@ -45,13 +45,20 @@ func TestLazyDefaultCommandsLeafRootSuggestionsDistance(t *testing.T) {
 // A group id that is not defined panics after upstream's throw-away Finds have
 // merged the root's persistent flags; the caller who recovers sees them.
 func TestLazyDefaultCommandsUndefinedGroupPanic(t *testing.T) {
-	for _, args := range [][]string{nil, {"a"}, {"--pf"}} {
+	for i, args := range [][]string{nil, {"a"}, {"--pf"}, {"a"}, {"--pf"}} {
 		u := &ucobra.Command{Use: "p"}
 		u.PersistentFlags().Bool("pf", false, "")
-		u.AddCommand(&ucobra.Command{Use: "a", GroupID: "nope", Run: func(*ucobra.Command, []string) {}})
+		ua := &ucobra.Command{Use: "a", GroupID: "nope", Run: func(*ucobra.Command, []string) {}}
 		h := &hcobra.Command{Use: "p"}
 		h.PersistentFlags().Bool("pf", false, "")
-		h.AddCommand(&hcobra.Command{Use: "a", GroupID: "nope", Run: func(*hcobra.Command, []string) {}})
+		ha := &hcobra.Command{Use: "a", GroupID: "nope", Run: func(*hcobra.Command, []string) {}}
+		if i >= 3 { // the undefined group is one level down
+			ua.GroupID, ha.GroupID = "", ""
+			ua.AddCommand(&ucobra.Command{Use: "b", GroupID: "nope", Run: func(*ucobra.Command, []string) {}})
+			ha.AddCommand(&hcobra.Command{Use: "b", GroupID: "nope", Run: func(*hcobra.Command, []string) {}})
+		}
+		u.AddCommand(ua)
+		h.AddCommand(ha)
 		see := func(run func(), has func() bool) (s string) {
 			defer func() { s = fmt.Sprint(recover(), has()) }()
 			run()
