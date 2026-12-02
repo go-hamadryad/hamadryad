@@ -113,9 +113,10 @@ test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module
   bool, string, int, count, duration, `func`/`boolfunc`, string slices and arrays,
   int8 to int64, uint to uint64, float32 and float64, slices of int, int32, int64,
   uint, float32, float64, duration and bool, and the maps `stringToInt`,
-  `stringToInt64` and `stringToString`.
-- **Not in it:** the IP, text and bytes types, and the package-level `CommandLine`
-  functions (`pflag.String(...)` and the like). Use a `FlagSet`.
+  `stringToInt64` and `stringToString`, plus `IP`, `IPSlice`, `IPMask`, `IPNet`,
+  `IPNetSlice`, `BytesHex`, `BytesBase64`, `Time` and `TextVar`.
+- **Not in it:** the package-level `CommandLine` functions (`pflag.String(...)`
+  and the like). Use a `FlagSet`.
 - **One deliberate difference:** `stringToInt` and `stringToInt64` print their
   pairs in sorted key order, where upstream prints them in random map order (one
   pair prints the same).
