@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -809,31 +810,46 @@ See each sub-command's help for details on how to use the generated script.
 	// AddCommand saw (CommandPathPadding): a later rename of the root must not
 	// change it.
 	pathLen := completionCmd.commandPathLen()
+	// The max lengths upstream's AddCommand of the shells wrote on the owner,
+	// written here, at the same time: a read must not write them, and they
+	// outlive a ResetCommands, as upstream's do. They need only the names.
+	for _, u := range completionShellUses {
+		completionCmd.commandsMaxUseLen = max(completionCmd.commandsMaxUseLen, len(u))
+		completionCmd.commandsMaxCommandPathLen = max(completionCmd.commandsMaxCommandPathLen, pathLen+1+len(u))
+		completionCmd.commandsMaxNameLen = max(completionCmd.commandsMaxNameLen, len(u))
+	}
 	ls := &lazyState{owner: completionCmd}
+	// The global normalization function is the one the owner had here, where
+	// upstream's AddCommand handed it to the shells.
+	norm := completionCmd.globNormFunc
 	ls.build = func() {
+		// Writes the lazyState and the new shells only, never completionCmd:
+		// see lazyState.
 		shells := c.completionShells(out, rootName, disableDesc, haveNoDescFlag)
-		ls.shells = shells
-		if ls.dead.Load() {
-			// The owner was reset before anyone read: only copies taken before
-			// still look for the shells, and the owner stays empty.
-			for _, s := range shells {
-				s.parent = completionCmd
+		for _, s := range shells {
+			s.parent = completionCmd
+			if norm != nil {
+				s.SetGlobalNormalizationFunc(norm)
 			}
-		} else {
-			completionCmd.addCommands(shells, pathLen)
-			completionCmd.lazyDone = true
 		}
+		ls.shells = shells
+		ls.sorted = append([]*Command(nil), shells...)
+		sort.Sort(commandSorterByName(ls.sorted))
 		ls.built.Store(true)
 	}
 	completionCmd.lazy = ls
 }
+
+// completionShellUses are the Use (and so the names) of the shells, in the
+// order upstream adds them; completionShells builds them from it.
+var completionShellUses = [4]string{"bash", "zsh", "fish", "powershell"}
 
 // completionShells makes the bash, zsh, fish and powershell sub-commands of the
 // 'completion' command, as InitDefaultCompletionCmd did eagerly.
 func (c *Command) completionShells(out io.Writer, rootName string, noDesc, haveNoDescFlag bool) []*Command {
 	shortDesc := "Generate the autocompletion script for %s"
 	bash := &Command{
-		Use:   "bash",
+		Use:   completionShellUses[0],
 		Short: fmt.Sprintf(shortDesc, "bash"),
 		Long: fmt.Sprintf(`Generate the autocompletion script for the bash shell.
 
@@ -868,7 +884,7 @@ You will need to start a new shell for this setup to take effect.
 	}
 
 	zsh := &Command{
-		Use:   "zsh",
+		Use:   completionShellUses[1],
 		Short: fmt.Sprintf(shortDesc, "zsh"),
 		Long: fmt.Sprintf(`Generate the autocompletion script for the zsh shell.
 
@@ -907,7 +923,7 @@ You will need to start a new shell for this setup to take effect.
 	}
 
 	fish := &Command{
-		Use:   "fish",
+		Use:   completionShellUses[2],
 		Short: fmt.Sprintf(shortDesc, "fish"),
 		Long: fmt.Sprintf(`Generate the autocompletion script for the fish shell.
 
@@ -932,7 +948,7 @@ You will need to start a new shell for this setup to take effect.
 	}
 
 	powershell := &Command{
-		Use:   "powershell",
+		Use:   completionShellUses[3],
 		Short: fmt.Sprintf(shortDesc, "powershell"),
 		Long: fmt.Sprintf(`Generate the autocompletion script for powershell.
 

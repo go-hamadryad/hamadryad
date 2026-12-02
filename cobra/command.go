@@ -187,14 +187,10 @@ type Command struct {
 	// helpCommandGroupID is the group id for the helpCommand
 	helpCommandGroupID string
 
-	// lazy, when set, adds this command's children on the first read of them
+	// lazy, when set, builds this command's children on the first read of them
 	// (see kids). Only the default 'completion' command uses it. It is a pointer
 	// so that a Command holds no lock value: copying one stays legal for go vet.
 	lazy *lazyState
-	// lazyDone is set on the owner when its children were added. A copy taken
-	// before that has it false and so still lacks them (kids adds them); one
-	// taken after has them in its own list, whatever the owner did since.
-	lazyDone bool
 
 	// completionCommandGroupID is the group id for the completion command
 	completionCommandGroupID string
@@ -1321,10 +1317,7 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 func (c *Command) ResetCommands() {
 	c.parent = nil
 	c.commands = nil
-	if ls := c.lazy; ls != nil && c == ls.owner {
-		ls.dead.Store(true) // a copy taken before still reads the shells, not the owner
-	}
-	c.lazy = nil
+	c.lazy = nil // a copy taken before still reads the shells
 	c.helpCommand = nil
 	c.parentsPflags = nil
 }
@@ -1339,7 +1332,15 @@ func (c commandSorterByName) Less(i, j int) bool { return c[i].Name() < c[j].Nam
 // Commands returns a sorted slice of child commands.
 func (c *Command) Commands() []*Command {
 	// do not sort commands if it already sorted or sorting was disabled
-	kids := c.kids() // first: adding the lazy children unsorts the list
+	kids := c.kids()
+	if ls := c.lazy; ls != nil && len(c.commands) == 0 {
+		// a read must not write c: the sort is the lazy state's
+		if EnableCommandSorting {
+			ls.readSorted.Store(true)
+			return ls.sorted
+		}
+		return kids
+	}
 	if EnableCommandSorting && !c.commandsAreSorted {
 		sort.Sort(commandSorterByName(kids))
 		c.commandsAreSorted = true
@@ -1349,8 +1350,7 @@ func (c *Command) Commands() []*Command {
 
 // AddCommand adds one or more commands to this parent command.
 func (c *Command) AddCommand(cmds ...*Command) {
-	c.detach()
-	_ = c.kids() // the lazily built children come first, as they did
+	c.detach() // the lazily built children come first, as they did
 	c.addCommands(cmds, -1)
 }
 
@@ -1519,47 +1519,64 @@ func (c *Command) commandPathLen() int {
 }
 
 // lazyState builds the children of one command on the first read of them.
+//
+// The build writes only the lazyState and the new children, never the owner:
+// a read of the owner (its first one included) then writes no Command, so a
+// copy of the owner taken by value while another goroutine reads it does not
+// race, as with upstream, whose children were added while the program started.
 type lazyState struct {
 	once   sync.Once
 	built  atomic.Bool
-	dead   atomic.Bool // the owner was reset: the children are no longer its own
-	build  func()      // runs once, adds the children to owner and sets shells
+	build  func() // runs once, sets everything below
 	owner  *Command
-	shells []*Command
+	shells []*Command // in the order upstream added them
+	sorted []*Command // the same, sorted by name
+	// readSorted is upstream's in-place sort of the owner's list by a first
+	// Commands(): from then on every walk sees the sorted order, the walks of
+	// copies too (they shared the owner's backing array).
+	readSorted atomic.Bool
 }
 
-// detach gives a copy of a lazy command its own children and drops the
-// laziness, before the copy is written to. The owner never detaches.
+// detach gives a lazy command (the owner or a copy) its own children and drops
+// the laziness, before it is written to. Copies taken before keep reading the
+// shared shells. The max lengths need nothing: they were written on the owner
+// where upstream's AddCommand wrote them (InitDefaultCompletionCmd).
 func (c *Command) detach() {
-	if ls := c.lazy; ls != nil && c != ls.owner {
-		c.commands = c.kids()
-		c.lazy = nil
+	ls := c.lazy
+	if ls == nil {
+		return
 	}
+	c.commands = append([]*Command(nil), c.kids()...)
+	if len(c.commands) > 0 && ls.readSorted.Load() {
+		c.commandsAreSorted = true
+	}
+	c.lazy = nil
 }
 
-// kids returns the children of c, adding the lazily built ones first. The
-// builder is set once, while the program starts (a write of the same kind as
-// upstream's AddCommand of the completion command), and run under a sync.Once,
-// so concurrent readers of a started tree build the children once and all see
+// kids returns the children of c, the lazily built ones included. The builder
+// is set once, while the program starts (a write of the same kind as upstream's
+// AddCommand of the completion command), and run under a sync.Once, so
+// concurrent readers of a started tree build the children once and all see
 // them: a read never writes a Command.
 //
-// A Command copied by value before the first read shares the laziness: the
-// children are built once, on the original, and the copy sees them (upstream's
-// copy holds the same four) followed by what was added to the copy.
+// A Command copied by value, before or after the first read, shares the
+// laziness and sees the same four children (upstream's copy holds the same
+// four). Every write of the children detaches first, so a lazy command has no
+// children of its own.
 func (c *Command) kids() []*Command {
 	ls := c.lazy
 	if ls == nil {
 		return c.commands
 	}
 	ls.once.Do(ls.build)
-	if c == ls.owner || c.lazyDone {
-		return c.commands
+	shells := ls.shells
+	if ls.readSorted.Load() {
+		shells = ls.sorted
 	}
-	fresh := append(append([]*Command(nil), ls.shells...), c.commands...)
-	if EnableCommandSorting {
-		sort.Sort(commandSorterByName(fresh)) // as Commands() leaves a sorted list
+	if len(c.commands) == 0 {
+		return shells
 	}
-	return fresh
+	return append(append([]*Command(nil), shells...), c.commands...)
 }
 
 // DisplayName returns the name to display in help text. Returns command Name()
