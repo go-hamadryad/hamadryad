@@ -1217,6 +1217,19 @@ func (c *Command) checkCommandGroups() {
 	}
 }
 
+// groupsDefined reports whether checkCommandGroups would not panic.
+func (c *Command) groupsDefined() bool {
+	for _, sub := range c.commands {
+		if sub.GroupID != "" && !c.ContainsGroup(sub.GroupID) {
+			return false
+		}
+		if !sub.groupsDefined() {
+			return false
+		}
+	}
+	return true
+}
+
 // InitDefaultHelpFlag adds default help flag to c.
 // It is called automatically by executing the c or by calling help and usage.
 // If c already has help flag, it will do nothing.
@@ -1300,6 +1313,22 @@ func (c *Command) initDefaultCommandsFast(args []string) bool {
 	for _, a := range args {
 		if a == ShellCompRequestCmd || a == ShellCompNoDescRequestCmd || a == compCmdName {
 			return false
+		}
+	}
+
+	// Upstream's throw-away Finds, made with the __complete or completion
+	// command as a child, leave two traces on a leaf root: the flags merged by
+	// stripFlags, and (a leaf root having a child then) the minimum distance
+	// that legacyArgs's findSuggestions sets. Both are made here, in the same
+	// order. A tree whose groups panic is left to the long way, which merges
+	// before the panic as upstream does.
+	if !c.groupsDefined() {
+		return false
+	}
+	if len(c.commands) == 0 && len(args) > 0 {
+		rest := stripFlags(args, c)
+		if c.Args == nil && len(rest) > 0 && !c.DisableSuggestions && c.SuggestionsMinimumDistance <= 0 {
+			c.SuggestionsMinimumDistance = 2
 		}
 	}
 

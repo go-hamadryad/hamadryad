@@ -745,26 +745,6 @@ func checkIfFlagCompletion(finalCmd *Command, args []string, lastArg string) (*p
 // 2- c has no subcommands (to avoid creating one),
 // 3- c already has a 'completion' command provided by the program.
 func (c *Command) InitDefaultCompletionCmd(args ...string) {
-	c.initDefaultCompletionCmd(args, nil)
-}
-
-// completionBundle is the completion command and its lazy state in one
-// allocation, as are the help command and this in a defaultCommands: they live
-// and die together, and nothing can tell where they were allocated.
-type completionBundle struct {
-	cmd Command
-	ls  lazyState
-}
-
-// defaultCommands is the help and completion commands in one allocation.
-type defaultCommands struct {
-	help Command
-	comp completionBundle
-}
-
-// initDefaultCompletionCmd is InitDefaultCompletionCmd, made in b when it is not
-// nil (the caller allocated it, with the help command).
-func (c *Command) initDefaultCompletionCmd(args []string, b *completionBundle) {
 	if c.CompletionOptions.DisableDefaultCmd {
 		return
 	}
@@ -788,9 +768,12 @@ func (c *Command) initDefaultCompletionCmd(args []string, b *completionBundle) {
 		}
 	}
 
-	if b == nil {
-		b = new(completionBundle)
-	}
+	// The command and its lazy state are one allocation: they live and die
+	// together, and nothing can tell where they were allocated.
+	b := new(struct {
+		cmd Command
+		ls  lazyState
+	})
 	completionCmd := &b.cmd
 	*completionCmd = Command{
 		Use:   compCmdName,
