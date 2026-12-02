@@ -1098,9 +1098,6 @@ func (c *Command) ExecuteC() (cmd *Command, err error) {
 	// windows hook
 	preExecHook(c)
 
-	// initialize help at the last point to allow for user overriding
-	c.InitDefaultHelpCmd()
-
 	args := c.args
 
 	// Workaround FAIL with "go test -v" or "cobra.test -test.v", see #155
@@ -1108,11 +1105,16 @@ func (c *Command) ExecuteC() (cmd *Command, err error) {
 		args = os.Args[1:]
 	}
 
-	// initialize the __complete command to be used for shell completion
-	c.initCompleteCmd(args)
+	if !c.initDefaultCommandsFast(args) {
+		// initialize help at the last point to allow for user overriding
+		c.InitDefaultHelpCmd()
 
-	// initialize the default completion command
-	c.InitDefaultCompletionCmd(args...)
+		// initialize the __complete command to be used for shell completion
+		c.initCompleteCmd(args)
+
+		// initialize the default completion command
+		c.InitDefaultCompletionCmd(args...)
+	}
 
 	// Now that all commands have been created, let's make sure all groups
 	// are properly created also
@@ -1268,49 +1270,106 @@ func (c *Command) InitDefaultHelpCmd() {
 	}
 
 	if c.helpCommand == nil {
-		c.helpCommand = &Command{
-			Use:   "help [command]",
-			Short: "Help about any command",
-			Long: `Help provides help for any command in the application.
-Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
-			ValidArgsFunction: func(c *Command, args []string, toComplete string) ([]Completion, ShellCompDirective) {
-				var completions []Completion
-				cmd, _, e := c.Root().Find(args)
-				if e != nil {
-					return nil, ShellCompDirectiveNoFileComp
-				}
-				// Find never returns a nil command without an error, so with no
-				// args cmd is the root: the root help command.
-				for _, subCmd := range cmd.Commands() {
-					if subCmd.IsAvailableCommand() || subCmd == cmd.helpCommand {
-						if strings.HasPrefix(subCmd.Name(), toComplete) {
-							completions = append(completions, CompletionWithDesc(subCmd.Name(), subCmd.Short))
-						}
-					}
-				}
-				return completions, ShellCompDirectiveNoFileComp
-			},
-			Run: func(c *Command, args []string) {
-				cmd, _, e := c.Root().Find(args)
-				if cmd == nil || e != nil {
-					c.Printf("Unknown help topic %#q\n", args)
-					CheckErr(c.Root().Usage())
-				} else {
-					// FLow the context down to be used in help text
-					if cmd.ctx == nil {
-						cmd.ctx = c.ctx
-					}
-
-					cmd.InitDefaultHelpFlag()    // make possible 'help' flag to be shown
-					cmd.InitDefaultVersionFlag() // make possible 'version' flag to be shown
-					CheckErr(cmd.Help())
-				}
-			},
-			GroupID: c.helpCommandGroupID,
-		}
+		c.helpCommand = c.newHelpCommand()
 	}
 	c.RemoveCommand(c.helpCommand)
 	c.AddCommand(c.helpCommand)
+}
+
+// initDefaultCommandsFast does what InitDefaultHelpCmd, initCompleteCmd and
+// InitDefaultCompletionCmd leave behind when this start-up does not reach the
+// __complete or completion command, without building the ones they would remove
+// at once. It reports false, having done nothing, when it cannot be sure of
+// that (the caller then runs the three, as upstream does).
+//
+// What upstream leaves: the help command added when there are children; a new
+// children list built by the loop of RemoveCommand (the last removal: the
+// __complete command's, or the completion command's), whose capacity decides
+// whether a by-value copy shares the array and which only that loop gives, so
+// RemoveCommand itself makes it here; the max lengths recomputed by it; the
+// sorted flag cleared; the completion command, added after, when a child other
+// than help and __complete exists. Find reaches the __complete or completion
+// command only by an exact name among the arguments: prefix matching, case
+// folding and TraverseChildren (whose Find merges the flags along another path)
+// are left to the long way.
+func (c *Command) initDefaultCommandsFast(args []string) bool {
+	if c.lazy != nil || c.helpCommand != nil || c.TraverseChildren ||
+		EnablePrefixMatching || EnableCaseInsensitive {
+		return false
+	}
+	for _, a := range args {
+		if a == ShellCompRequestCmd || a == ShellCompNoDescRequestCmd || a == compCmdName {
+			return false
+		}
+	}
+
+	if len(c.commands) > 0 {
+		// The help command goes on a new list, not on the array a copy may share.
+		list := make([]*Command, len(c.commands), len(c.commands)+1)
+		copy(list, c.commands)
+		c.commands = list
+		c.helpCommand = c.newHelpCommand()
+		c.addCommands([]*Command{c.helpCommand}, -1)
+	}
+	c.RemoveCommand()
+	c.commandsAreSorted = false
+
+	if !c.CompletionOptions.DisableDefaultCmd {
+		// InitDefaultCompletionCmd would add the command and remove it again
+		// unless a child other than help and __complete exists.
+		for _, cmd := range c.commands {
+			if cmd.Name() != ShellCompRequestCmd && cmd.Name() != helpCommandName {
+				c.InitDefaultCompletionCmd(args...)
+				break
+			}
+		}
+	}
+	return true
+}
+
+// newHelpCommand makes the default help command of c, as InitDefaultHelpCmd
+// does when the program gave none.
+func (c *Command) newHelpCommand() *Command {
+	return &Command{
+		Use:   "help [command]",
+		Short: "Help about any command",
+		Long: `Help provides help for any command in the application.
+Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
+		ValidArgsFunction: func(c *Command, args []string, toComplete string) ([]Completion, ShellCompDirective) {
+			var completions []Completion
+			cmd, _, e := c.Root().Find(args)
+			if e != nil {
+				return nil, ShellCompDirectiveNoFileComp
+			}
+			// Find never returns a nil command without an error, so with no
+			// args cmd is the root: the root help command.
+			for _, subCmd := range cmd.Commands() {
+				if subCmd.IsAvailableCommand() || subCmd == cmd.helpCommand {
+					if strings.HasPrefix(subCmd.Name(), toComplete) {
+						completions = append(completions, CompletionWithDesc(subCmd.Name(), subCmd.Short))
+					}
+				}
+			}
+			return completions, ShellCompDirectiveNoFileComp
+		},
+		Run: func(c *Command, args []string) {
+			cmd, _, e := c.Root().Find(args)
+			if cmd == nil || e != nil {
+				c.Printf("Unknown help topic %#q\n", args)
+				CheckErr(c.Root().Usage())
+			} else {
+				// FLow the context down to be used in help text
+				if cmd.ctx == nil {
+					cmd.ctx = c.ctx
+				}
+
+				cmd.InitDefaultHelpFlag()    // make possible 'help' flag to be shown
+				cmd.InitDefaultVersionFlag() // make possible 'version' flag to be shown
+				CheckErr(cmd.Help())
+			}
+		},
+		GroupID: c.helpCommandGroupID,
+	}
 }
 
 // ResetCommands delete parent, subcommand and help command from c.
@@ -1513,12 +1572,19 @@ func (c *Command) commandPathLen() int {
 // copy of the owner taken by value while another goroutine reads it does not
 // race, as with upstream, whose children were added while the program started.
 type lazyState struct {
-	once   sync.Once
-	built  atomic.Bool
-	build  func() // runs once, sets everything below
-	owner  *Command
-	shells []*Command // in the order upstream added them
-	sorted []*Command // the same, sorted by name
+	once  sync.Once
+	built atomic.Bool
+	// What run reads, fixed where upstream read it (InitDefaultCompletionCmd),
+	// kept here and not in a closure: one allocation less.
+	root           *Command // the command the completion command belongs to
+	out            io.Writer
+	rootName       string
+	disableDesc    bool
+	haveNoDescFlag bool
+	norm           func(f *flag.FlagSet, name string) flag.NormalizedName
+	owner          *Command
+	shells         []*Command // in the order upstream added them, set by run
+	sorted         []*Command // the same, sorted by name
 	// readSorted is upstream's in-place sort of the owner's list by a first
 	// Commands(): from then on every walk sees the sorted order, the walks of
 	// copies too (they shared the owner's backing array).
@@ -1556,7 +1622,7 @@ func (c *Command) kids() []*Command {
 	if ls == nil {
 		return c.commands
 	}
-	ls.once.Do(ls.build)
+	ls.once.Do(ls.run)
 	shells := ls.shells
 	if ls.readSorted.Load() {
 		shells = ls.sorted
