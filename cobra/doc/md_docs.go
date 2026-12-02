@@ -29,7 +29,9 @@ import (
 
 const markdownExtension = ".md"
 
-func printOptions(buf *bytes.Buffer, cmd *cobra.Command, name string) error {
+// Upstream returns an error that is always nil (the writer is a bytes.Buffer),
+// so the guard at the call site could never be taken: it is dropped here.
+func printOptions(buf *bytes.Buffer, cmd *cobra.Command, name string) {
 	flags := cmd.NonInheritedFlags()
 	flags.SetOutput(buf)
 	if flags.HasAvailableFlags() {
@@ -45,7 +47,6 @@ func printOptions(buf *bytes.Buffer, cmd *cobra.Command, name string) error {
 		parentFlags.PrintDefaults()
 		buf.WriteString("```\n\n")
 	}
-	return nil
 }
 
 // GenMarkdown creates markdown output.
@@ -77,9 +78,7 @@ func GenMarkdownCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string)
 		fmt.Fprintf(buf, "```\n%s\n```\n\n", cmd.Example)
 	}
 
-	if err := printOptions(buf, cmd, name); err != nil {
-		return err
-	}
+	printOptions(buf, cmd, name)
 	if hasSeeAlso(cmd) {
 		buf.WriteString("### SEE ALSO\n\n")
 		if cmd.HasParent() {

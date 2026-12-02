@@ -27,7 +27,9 @@ import (
 	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
-func printOptionsReST(buf *bytes.Buffer, cmd *cobra.Command, name string) error {
+// Upstream returns an error that is always nil (the writer is a bytes.Buffer),
+// so the guard at the call site could never be taken: it is dropped here.
+func printOptionsReST(buf *bytes.Buffer, cmd *cobra.Command, name string) {
 	flags := cmd.NonInheritedFlags()
 	flags.SetOutput(buf)
 	if flags.HasAvailableFlags() {
@@ -45,7 +47,6 @@ func printOptionsReST(buf *bytes.Buffer, cmd *cobra.Command, name string) error 
 		parentFlags.PrintDefaults()
 		buf.WriteString("\n")
 	}
-	return nil
 }
 
 // defaultLinkHandler for default ReST hyperlink markup
@@ -91,9 +92,7 @@ func GenReSTCustom(cmd *cobra.Command, w io.Writer, linkHandler func(string, str
 		fmt.Fprintf(buf, "::\n\n%s\n\n", indentString(cmd.Example, "  "))
 	}
 
-	if err := printOptionsReST(buf, cmd, name); err != nil {
-		return err
-	}
+	printOptionsReST(buf, cmd, name)
 	if hasSeeAlso(cmd) {
 		buf.WriteString("SEE ALSO\n")
 		buf.WriteString("~~~~~~~~\n\n")
