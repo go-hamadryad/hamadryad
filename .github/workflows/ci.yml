@@ -65,6 +65,26 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  # cobra/doc is its own module (go-md2man and yaml are its dependencies; the
+  # root module has none). The upstream-equality tests are in oracle/.
+  doc:
+    name: cobra/doc build + vet + test -race
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cobra/doc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: cobra/doc/go.mod
+          cache: true
+          cache-dependency-path: cobra/doc/go.sum
+      - run: go version
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race ./...
+
   # oracle/ is its own module: the differential tests run the same inputs
   # through upstream spf13/pflag and cobra (fetched, never copied) and through
   # hamadryad. Nothing of upstream is vendored into the published packages.
