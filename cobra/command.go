@@ -187,14 +187,10 @@ type Command struct {
 	// helpCommandGroupID is the group id for the helpCommand
 	helpCommandGroupID string
 
-	// lazy, when set, adds this command's children on the first read of them
+	// lazy, when set, builds this command's children on the first read of them
 	// (see kids). Only the default 'completion' command uses it. It is a pointer
 	// so that a Command holds no lock value: copying one stays legal for go vet.
 	lazy *lazyState
-	// lazyDone is set on the owner when its children were added. A copy taken
-	// before that has it false and so still lacks them (kids adds them); one
-	// taken after has them in its own list, whatever the owner did since.
-	lazyDone bool
 
 	// completionCommandGroupID is the group id for the completion command
 	completionCommandGroupID string
@@ -572,30 +568,33 @@ const minUsagePadding = 25
 
 // UsagePadding return padding for the usage.
 func (c *Command) UsagePadding() int {
-	if c.parent == nil || minUsagePadding > c.parent.commandsMaxUseLen {
+	if c.parent == nil {
 		return minUsagePadding
 	}
-	return c.parent.commandsMaxUseLen
+	n, _, _ := c.parent.maxLens()
+	return max(n, minUsagePadding)
 }
 
 const minCommandPathPadding = 11
 
 // CommandPathPadding return padding for the command path.
 func (c *Command) CommandPathPadding() int {
-	if c.parent == nil || minCommandPathPadding > c.parent.commandsMaxCommandPathLen {
+	if c.parent == nil {
 		return minCommandPathPadding
 	}
-	return c.parent.commandsMaxCommandPathLen
+	_, n, _ := c.parent.maxLens()
+	return max(n, minCommandPathPadding)
 }
 
 const minNamePadding = 11
 
 // NamePadding returns padding for the name.
 func (c *Command) NamePadding() int {
-	if c.parent == nil || minNamePadding > c.parent.commandsMaxNameLen {
+	if c.parent == nil {
 		return minNamePadding
 	}
-	return c.parent.commandsMaxNameLen
+	_, _, n := c.parent.maxLens()
+	return max(n, minNamePadding)
 }
 
 // UsageTemplate returns usage template for the command.
@@ -1321,10 +1320,7 @@ Simply type ` + c.DisplayName() + ` help [path to command] for full details.`,
 func (c *Command) ResetCommands() {
 	c.parent = nil
 	c.commands = nil
-	if ls := c.lazy; ls != nil && c == ls.owner {
-		ls.dead.Store(true) // a copy taken before still reads the shells, not the owner
-	}
-	c.lazy = nil
+	c.lazy = nil // a copy taken before still reads the shells
 	c.helpCommand = nil
 	c.parentsPflags = nil
 }
@@ -1339,7 +1335,15 @@ func (c commandSorterByName) Less(i, j int) bool { return c[i].Name() < c[j].Nam
 // Commands returns a sorted slice of child commands.
 func (c *Command) Commands() []*Command {
 	// do not sort commands if it already sorted or sorting was disabled
-	kids := c.kids() // first: adding the lazy children unsorts the list
+	kids := c.kids()
+	if ls := c.lazy; ls != nil && len(c.commands) == 0 {
+		// a read must not write c: the sort is the lazy state's
+		if EnableCommandSorting {
+			ls.readSorted.Store(true)
+			return ls.sorted
+		}
+		return kids
+	}
 	if EnableCommandSorting && !c.commandsAreSorted {
 		sort.Sort(commandSorterByName(kids))
 		c.commandsAreSorted = true
@@ -1349,8 +1353,7 @@ func (c *Command) Commands() []*Command {
 
 // AddCommand adds one or more commands to this parent command.
 func (c *Command) AddCommand(cmds ...*Command) {
-	c.detach()
-	_ = c.kids() // the lazily built children come first, as they did
+	c.detach() // the lazily built children come first, as they did
 	c.addCommands(cmds, -1)
 }
 
@@ -1519,47 +1522,90 @@ func (c *Command) commandPathLen() int {
 }
 
 // lazyState builds the children of one command on the first read of them.
+//
+// The build writes only the lazyState and the new children, never the owner:
+// a read of the owner (its first one included) then writes no Command, so a
+// copy of the owner taken by value while another goroutine reads it does not
+// race, as with upstream, whose children were added while the program started.
 type lazyState struct {
 	once   sync.Once
 	built  atomic.Bool
-	dead   atomic.Bool // the owner was reset: the children are no longer its own
-	build  func()      // runs once, adds the children to owner and sets shells
+	build  func() // runs once, sets everything below
 	owner  *Command
-	shells []*Command
+	shells []*Command // in the order upstream added them
+	sorted []*Command // the same, sorted by name
+	// readSorted is upstream's in-place sort of the owner's list by a first
+	// Commands(): from then on every walk sees the sorted order, the walks of
+	// copies too (they shared the owner's backing array).
+	readSorted atomic.Bool
+	// The owner's commandsMax* as upstream's AddCommand of the shells left them.
+	maxUse, maxPath, maxName int
 }
 
-// detach gives a copy of a lazy command its own children and drops the
-// laziness, before the copy is written to. The owner never detaches.
-func (c *Command) detach() {
-	if ls := c.lazy; ls != nil && c != ls.owner {
-		c.commands = c.kids()
-		c.lazy = nil
+// measure sets the max lengths as addCommands would have for the shells, with
+// parentPathLen the length of the owner's command path when they were meant to
+// be added.
+func (ls *lazyState) measure(parentPathLen int) {
+	for _, x := range ls.shells {
+		ls.maxUse = max(ls.maxUse, len(x.Use))
+		ls.maxPath = max(ls.maxPath, parentPathLen+1+len(x.Name()))
+		ls.maxName = max(ls.maxName, len(x.Name()))
 	}
 }
 
-// kids returns the children of c, adding the lazily built ones first. The
-// builder is set once, while the program starts (a write of the same kind as
-// upstream's AddCommand of the completion command), and run under a sync.Once,
-// so concurrent readers of a started tree build the children once and all see
+// detach gives a lazy command (the owner or a copy) its own children and max
+// lengths and drops the laziness, before it is written to. Copies taken before
+// keep reading the shared shells.
+func (c *Command) detach() {
+	ls := c.lazy
+	if ls == nil {
+		return
+	}
+	c.commands = append([]*Command(nil), c.kids()...)
+	if len(c.commands) > 0 && ls.readSorted.Load() {
+		c.commandsAreSorted = true
+	}
+	c.commandsMaxUseLen = max(c.commandsMaxUseLen, ls.maxUse)
+	c.commandsMaxCommandPathLen = max(c.commandsMaxCommandPathLen, ls.maxPath)
+	c.commandsMaxNameLen = max(c.commandsMaxNameLen, ls.maxName)
+	c.lazy = nil
+}
+
+// maxLens returns c's commandsMax* fields, or, while c is lazy, the ones its
+// shells give it (the build does not write them on c).
+func (c *Command) maxLens() (use, path, name int) {
+	if ls := c.lazy; ls != nil && ls.built.Load() {
+		return max(c.commandsMaxUseLen, ls.maxUse),
+			max(c.commandsMaxCommandPathLen, ls.maxPath),
+			max(c.commandsMaxNameLen, ls.maxName)
+	}
+	return c.commandsMaxUseLen, c.commandsMaxCommandPathLen, c.commandsMaxNameLen
+}
+
+// kids returns the children of c, the lazily built ones included. The builder
+// is set once, while the program starts (a write of the same kind as upstream's
+// AddCommand of the completion command), and run under a sync.Once, so
+// concurrent readers of a started tree build the children once and all see
 // them: a read never writes a Command.
 //
-// A Command copied by value before the first read shares the laziness: the
-// children are built once, on the original, and the copy sees them (upstream's
-// copy holds the same four) followed by what was added to the copy.
+// A Command copied by value, before or after the first read, shares the
+// laziness and sees the same four children (upstream's copy holds the same
+// four). Every write of the children detaches first, so a lazy command has no
+// children of its own.
 func (c *Command) kids() []*Command {
 	ls := c.lazy
 	if ls == nil {
 		return c.commands
 	}
 	ls.once.Do(ls.build)
-	if c == ls.owner || c.lazyDone {
-		return c.commands
+	shells := ls.shells
+	if ls.readSorted.Load() {
+		shells = ls.sorted
 	}
-	fresh := append(append([]*Command(nil), ls.shells...), c.commands...)
-	if EnableCommandSorting {
-		sort.Sort(commandSorterByName(fresh)) // as Commands() leaves a sorted list
+	if len(c.commands) == 0 {
+		return shells
 	}
-	return fresh
+	return append(append([]*Command(nil), shells...), c.commands...)
 }
 
 // DisplayName returns the name to display in help text. Returns command Name()

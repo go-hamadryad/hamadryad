@@ -48,8 +48,10 @@ func TestCompletionShellsBuiltOnFirstRead(t *testing.T) {
 	if want := []string{"bash", "fish", "powershell", "zsh"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("shells %v, want %v", names, want)
 	}
-	if len(comp.commands) != 4 {
-		t.Errorf("%d shells built after Commands(), want 4", len(comp.commands))
+	// built in the lazy state, not written on the owner (#22)
+	if !comp.lazy.built.Load() || len(comp.lazy.shells) != 4 || len(comp.commands) != 0 {
+		t.Errorf("after Commands(): built=%v shells=%d owner kids=%d, want true 4 0",
+			comp.lazy.built.Load(), len(comp.lazy.shells), len(comp.commands))
 	}
 	for _, k := range comp.Commands() {
 		if k.Parent() != comp || k.Flags().Lookup(compCmdNoDescFlagName) == nil {
@@ -125,7 +127,7 @@ func TestCompletionLazyWalkAndAdd(t *testing.T) {
 	if count != 8 { // root, sub, help, completion, and the four shells
 		t.Errorf("walk visited %d commands, want 8", count)
 	}
-	if len(completionOf(root2).commands) != 4 {
+	if ls := completionOf(root2).lazy; ls == nil || !ls.built.Load() || len(ls.shells) != 4 {
 		t.Error("walk did not build the shells")
 	}
 }

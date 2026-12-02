@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -810,19 +811,23 @@ See each sub-command's help for details on how to use the generated script.
 	// change it.
 	pathLen := completionCmd.commandPathLen()
 	ls := &lazyState{owner: completionCmd}
+	// The global normalization function is the one the owner had here, where
+	// upstream's AddCommand handed it to the shells.
+	norm := completionCmd.globNormFunc
 	ls.build = func() {
+		// Writes the lazyState and the new shells only, never completionCmd:
+		// see lazyState.
 		shells := c.completionShells(out, rootName, disableDesc, haveNoDescFlag)
-		ls.shells = shells
-		if ls.dead.Load() {
-			// The owner was reset before anyone read: only copies taken before
-			// still look for the shells, and the owner stays empty.
-			for _, s := range shells {
-				s.parent = completionCmd
+		for _, s := range shells {
+			s.parent = completionCmd
+			if norm != nil {
+				s.SetGlobalNormalizationFunc(norm)
 			}
-		} else {
-			completionCmd.addCommands(shells, pathLen)
-			completionCmd.lazyDone = true
 		}
+		ls.shells = shells
+		ls.sorted = append([]*Command(nil), shells...)
+		sort.Sort(commandSorterByName(ls.sorted))
+		ls.measure(pathLen)
 		ls.built.Store(true)
 	}
 	completionCmd.lazy = ls
