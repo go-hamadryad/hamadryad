@@ -74,6 +74,46 @@ func TestLazyDefaultCommandsUndefinedGroupPanic(t *testing.T) {
 	}
 }
 
+// An undefined group id of the default help or completion command panics after
+// upstream's throw-away Finds have merged persistent flags (review of #32, F2).
+func TestLazyDefaultCommandsUndefinedDefaultCommandGroupPanic(t *testing.T) {
+	for _, which := range []string{"help", "completion"} {
+		for _, args := range [][]string{{"x"}, {"--pf", "v", "x"}} {
+			u := &ucobra.Command{Use: "p"}
+			u.PersistentFlags().String("pf", "", "")
+			ux := &ucobra.Command{Use: "x", Run: func(*ucobra.Command, []string) {}}
+			u.AddCommand(ux)
+			h := &hcobra.Command{Use: "p"}
+			h.PersistentFlags().String("pf", "", "")
+			hx := &hcobra.Command{Use: "x", Run: func(*hcobra.Command, []string) {}}
+			h.AddCommand(hx)
+			if which == "help" {
+				u.SetHelpCommandGroupID("nope")
+				h.SetHelpCommandGroupID("nope")
+			} else {
+				u.SetCompletionCommandGroupID("nope")
+				h.SetCompletionCommandGroupID("nope")
+			}
+			see := func(run func(), found func() string) (s string) {
+				defer func() { s = fmt.Sprint(recover(), found()) }()
+				run()
+				return "no panic"
+			}
+			u.SetArgs(args)
+			h.SetArgs(args)
+			us := see(func() { _ = u.Execute() }, func() string {
+				return fmt.Sprint(u.Flags().Lookup("pf") != nil, ux.Flags().Lookup("pf") != nil)
+			})
+			hs := see(func() { _ = h.Execute() }, func() string {
+				return fmt.Sprint(h.Flags().Lookup("pf") != nil, hx.Flags().Lookup("pf") != nil)
+			})
+			if us != hs {
+				t.Errorf("%s args=%v: upstream %q, hamadryad %q", which, args, us, hs)
+			}
+		}
+	}
+}
+
 // The fast path must hold its gain: disabling it raises these counts.
 func TestLazyDefaultCommandsHoldTheGain(t *testing.T) {
 	cases := []struct {

@@ -1219,6 +1219,11 @@ func (c *Command) checkCommandGroups() {
 
 // groupsDefined reports whether checkCommandGroups would not panic.
 func (c *Command) groupsDefined() bool {
+	// The default help and completion commands, not yet made, take these ids.
+	if c.helpCommandGroupID != "" && !c.ContainsGroup(c.helpCommandGroupID) ||
+		c.completionCommandGroupID != "" && !c.ContainsGroup(c.completionCommandGroupID) {
+		return false
+	}
 	for _, sub := range c.commands {
 		if sub.GroupID != "" && !c.ContainsGroup(sub.GroupID) {
 			return false
