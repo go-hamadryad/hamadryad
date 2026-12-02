@@ -170,7 +170,17 @@ func TestErrSourceDateEpoch(t *testing.T) {
 	root, _ := errTree()
 	t.Setenv("SOURCE_DATE_EPOCH", "not-a-number")
 	var b bytes.Buffer
-	err := GenMan(root, nil, &b)
+	var err error
+	func() {
+		// Without the guard in GenMan the page is built on a header with no
+		// date and the code panics: report that as a failed assertion.
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("GenMan went on past the header error and panicked: %v", r)
+			}
+		}()
+		err = GenMan(root, nil, &b)
+	}()
 	if err == nil || !strings.Contains(err.Error(), "invalid SOURCE_DATE_EPOCH") {
 		t.Fatalf("want an invalid SOURCE_DATE_EPOCH error, got %v", err)
 	}
