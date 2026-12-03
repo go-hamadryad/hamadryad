@@ -118,7 +118,7 @@ func (upAPI) Int(n string, v int, u string) *int { return upstream.Int(n, v, u) 
 func (upAPI) IntP(n, s string, v int, u string) *int {
 	return upstream.IntP(n, s, v, u)
 }
-func (upAPI) IntVar(p *int, n string, v int, u string) { upstream.IntVar(p, n, v, u) }
+func (upAPI) IntVar(p *int, n string, v int, u string)    { upstream.IntVar(p, n, v, u) }
 func (upAPI) Int64(n string, v int64, u string) *int64    { return upstream.Int64(n, v, u) }
 func (upAPI) Uint(n string, v uint, u string) *uint       { return upstream.Uint(n, v, u) }
 func (upAPI) Uint64(n string, v uint64, u string) *uint64 { return upstream.Uint64(n, v, u) }
@@ -226,7 +226,7 @@ func (ourAPI) Int(n string, v int, u string) *int { return ours.Int(n, v, u) }
 func (ourAPI) IntP(n, s string, v int, u string) *int {
 	return ours.IntP(n, s, v, u)
 }
-func (ourAPI) IntVar(p *int, n string, v int, u string) { ours.IntVar(p, n, v, u) }
+func (ourAPI) IntVar(p *int, n string, v int, u string)    { ours.IntVar(p, n, v, u) }
 func (ourAPI) Int64(n string, v int64, u string) *int64    { return ours.Int64(n, v, u) }
 func (ourAPI) Uint(n string, v uint, u string) *uint       { return ours.Uint(n, v, u) }
 func (ourAPI) Uint64(n string, v uint64, u string) *uint64 { return ours.Uint64(n, v, u) }
