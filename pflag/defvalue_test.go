@@ -2,6 +2,7 @@ package pflag
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -195,7 +196,7 @@ func TestDefValueEveryScalarKind(t *testing.T) {
 	fs.Int16Var(&i16, "i16", -32768, "")
 	fs.Int32Var(&i32, "i32", -2147483648, "")
 	fs.Int64Var(&i64, "i64", -9223372036854775808, "")
-	fs.UintVar(&u, "u", 18446744073709551615, "")
+	fs.UintVar(&u, "u", ^uint(0), "") // the largest uint of the platform: 32 bits on 386
 	fs.Uint8Var(&u8, "u8", 255, "")
 	fs.Uint16Var(&u16, "u16", 65535, "")
 	fs.Uint32Var(&u32, "u32", 4294967295, "")
@@ -208,7 +209,7 @@ func TestDefValueEveryScalarKind(t *testing.T) {
 	u, u8, u16, u32, u64, f32, f64, d, c = 1, 1, 1, 1, 1, 7, 7, 1, 1
 	want := map[string]string{
 		"s": "a b", "bt": "true", "bf": "false", "i": "-123456789", "i8": "-128", "i16": "-32768",
-		"i32": "-2147483648", "i64": "-9223372036854775808", "u": "18446744073709551615", "u8": "255",
+		"i32": "-2147483648", "i64": "-9223372036854775808", "u": strconv.FormatUint(uint64(^uint(0)), 10), "u8": "255",
 		"u16": "65535", "u32": "4294967295", "u64": "18446744073709551615", "f32": "0.1", "f64": "-0.1",
 		"d": "-1h30m0s", "c": "0",
 	}

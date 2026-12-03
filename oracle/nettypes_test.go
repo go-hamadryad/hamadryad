@@ -29,6 +29,8 @@ type nset interface {
 	TimeP(name, shorthand string, value time.Time, formats []string, usage string) *time.Time
 	TextVarP(p encoding.TextUnmarshaler, name, shorthand string, value encoding.TextMarshaler, usage string)
 
+	String(name string, value string, usage string) *string
+
 	IP(name string, value net.IP, usage string) *net.IP
 	IPVar(p *net.IP, name string, value net.IP, usage string)
 	IPSlice(name string, value []net.IP, usage string) *[]net.IP

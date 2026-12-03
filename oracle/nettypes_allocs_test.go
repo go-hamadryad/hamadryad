@@ -8,7 +8,7 @@ import (
 )
 
 // TestNetAllocsReport prints AllocsPerRun of define+parse of one flag of each
-// new type, ours against upstream (run with -v). It fails only when ours
+// new type, ours against upstream (run with -v), net of a String flag's define + parse. It fails only when ours
 // allocates more than upstream.
 func TestNetAllocsReport(t *testing.T) {
 	_, cidr, _ := net.ParseCIDR("10.0.0.0/8")
@@ -30,11 +30,21 @@ func TestNetAllocsReport(t *testing.T) {
 	for _, c := range cases {
 		var got [2]float64
 		for i, im := range nimpls {
-			got[i] = testing.AllocsPerRun(50, func() {
+			// The cost of defining and parsing a String flag (NewFlagSet
+			// included) is subtracted on each side: the shared define and
+			// parse code is not the type's own, so a row counts only the
+			// type's allocations.
+			base := testing.AllocsPerRun(50, func() {
+				fs := im.new()
+				fs.String("x", "", "")
+				_ = fs.Parse([]string{"--x=a"})
+			})
+			total := testing.AllocsPerRun(50, func() {
 				fs := im.new()
 				c.def(fs)
 				_ = fs.Parse(c.argv)
 			})
+			got[i] = total - base
 		}
 		t.Logf("%-12s upstream %3.0f  ours %3.0f", c.name, got[0], got[1])
 		if got[1] > got[0] {
