@@ -9,13 +9,13 @@
 // same argument lists through both and compare.
 //
 // The CommandLine set, its package-level functions (commandline.go and the
-// generated commandline_gen.go) and the std flag bridge (golangflag.go) are
-// in, as upstream has them.
+// generated commandline_gen.go) are in, as upstream has them. The std flag
+// bridge is not in this package, which does not import std flag (every binary
+// would pay for its initialisation): it is package pflag/goflag.
 package pflag
 
 import (
 	"errors"
-	goflag "flag"
 	"fmt"
 	"io"
 	"math"
@@ -116,7 +116,7 @@ type FlagSet struct {
 
 	normalizeNameFunc func(f *FlagSet, name string) NormalizedName
 
-	addedGoFlagSets []*goflag.FlagSet // Parse parses each with no arguments
+	addedGoFlagSets []interface{ Parse([]string) error } // Parse parses each with no arguments
 }
 
 // A Flag represents the state of a flag.

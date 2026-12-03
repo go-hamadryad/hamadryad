@@ -155,12 +155,26 @@ test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module
   `IPNetSlice`, `BytesHex`, `BytesBase64`, `Time` and `TextVar`.
 - **Package level and std `flag` interop (step 2):** `pflag.CommandLine`, `Usage`, and
   every package-level function upstream has (`pflag.String(...)`, `Parse`, `Args`...).
-  `PFlagFromGoFlag`, `AddGoFlag`, `AddGoFlagSet`, `CopyToGoFlagSet` and
-  `ParseSkippedFlags` bridge the std `flag` package. The package-level functions are
-  generated from upstream by `internal/gencommandline` (forwarding to `CommandLine`
+  The package-level functions are generated from upstream by `internal/gencommandline` (forwarding to `CommandLine`
   where our `FlagSet` has the method), and a test fails if the generated file is
   stale or the exported surface differs from upstream. `CommandLine` is a static
   value, so it costs no allocation at start-up.
+- **Deliberate difference: the std `flag` bridge is `pflag/goflag`, not `pflag`.**
+  Neither `pflag` nor `cobra` imports the std `flag` package, because every binary
+  that does pays its initialisation before `main`: 2 allocations (271 to 273 mallocs
+  at hook-shaped start-up) and about 53 KB of binary, hooks included. A test
+  (`TestNoStdFlagInPflagOrCobraDeps`, `go list -deps`) fails if either gains it.
+  `import "github.com/go-hamadryad/hamadryad/pflag/goflag"` gives `PFlagFromGoFlag`,
+  `ParseSkippedFlags`, and `AddGoFlag`, `AddGoFlagSet`, `CopyToGoFlagSet`, which are
+  functions taking the `*pflag.FlagSet` first, as a package cannot add methods to
+  another's type: code calling `pflag.CommandLine.AddGoFlagSet(s)` becomes
+  `goflag.AddGoFlagSet(pflag.CommandLine, s)`. Behaviour is the same as upstream's
+  (an added std set is parsed by `Parse`, through `FlagSet.AddGoParser`, which is
+  ours alone). Strict drop-in parity, the upstream import path and method syntax, is
+  planned for the drop-in modules of step 4 of
+  [#28](https://github.com/go-hamadryad/hamadryad/issues/28). One known difference
+  in the bridge: std `PrintDefaults` on a `CopyToGoFlagSet`'d `IntSlice` names the
+  type `pflag.sliceValue[int]`, where upstream names `pflag.intSliceValue`.
 - **One deliberate difference:** `stringToInt` and `stringToInt64` print their
   pairs in sorted key order, where upstream prints them in random map order (one
   pair prints the same).
@@ -243,7 +257,7 @@ through the exported API:
 - it imports our `pflag`, not spf13/pflag; `updateParentsPflags` merges our
   `pflag.CommandLine` into the root's persistent flags exactly as upstream
   `command.go:1918` does (upstream's `flag` alias there is pflag, so the std `flag`
-  package reaches cobra only through `CommandLine.AddGoFlagSet`);
+  package reaches cobra only through `goflag.AddGoFlagSet(pflag.CommandLine, s)`);
 - the Windows "started by Explorer" check is ours (`mousetrap_windows.go`, plain
   `syscall`), not the `mousetrap` module, and `preExecHook` is a plain function
   instead of a nil-checked variable;

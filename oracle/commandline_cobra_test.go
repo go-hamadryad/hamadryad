@@ -15,6 +15,7 @@ import (
 
 	ocobra "github.com/go-hamadryad/hamadryad/cobra"
 	opf "github.com/go-hamadryad/hamadryad/pflag"
+	opfgo "github.com/go-hamadryad/hamadryad/pflag/goflag"
 	ucobra "github.com/spf13/cobra"
 	upf "github.com/spf13/pflag"
 )
@@ -81,7 +82,7 @@ func runOurCobra(t *testing.T, kind int, args []string) cobraRun {
 	clName := opf.String("cl-name", "cn", "a CommandLine string")
 	clFlag := opf.BoolP("cl-flag", "C", false, "a CommandLine bool")
 	if kind == 1 {
-		opf.CommandLine.AddGoFlagSet(goflag.CommandLine)
+		opfgo.AddGoFlagSet(opf.CommandLine, goflag.CommandLine)
 	}
 	var local, sub string
 	root := &ocobra.Command{Use: "app", Short: "root", RunE: func(c *ocobra.Command, a []string) error {

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	ours "github.com/go-hamadryad/hamadryad/pflag"
+	ourgo "github.com/go-hamadryad/hamadryad/pflag/goflag"
 	upstream "github.com/spf13/pflag"
 )
 
@@ -278,17 +279,17 @@ func (ourAPI) VisitAll() (names []string) {
 func (ourAPI) PrintDefaults()           { ours.PrintDefaults() }
 func (ourAPI) Usage()                   { ours.Usage() }
 func (ourAPI) SetUsage(fn func())       { ours.Usage = fn }
-func (ourAPI) AddGoFlag(f *goflag.Flag) { ours.CommandLine.AddGoFlag(f) }
+func (ourAPI) AddGoFlag(f *goflag.Flag) { ourgo.AddGoFlag(ours.CommandLine, f) }
 func (ourAPI) AddGoFlagSet(s *goflag.FlagSet) {
-	ours.CommandLine.AddGoFlagSet(s)
+	ourgo.AddGoFlagSet(ours.CommandLine, s)
 }
-func (ourAPI) CopyToGoFlagSet(s *goflag.FlagSet) { ours.CommandLine.CopyToGoFlagSet(s) }
+func (ourAPI) CopyToGoFlagSet(s *goflag.FlagSet) { ourgo.CopyToGoFlagSet(ours.CommandLine, s) }
 func (ourAPI) FlagUsages() string                { return ours.CommandLine.FlagUsages() }
 func (ourAPI) ArgsLenAtDash() int                { return ours.CommandLine.ArgsLenAtDash() }
 func (ourAPI) MarkDeprecated(n, m string) error  { return ours.CommandLine.MarkDeprecated(n, m) }
-func (ourAPI) FlagFromGo(f *goflag.Flag) string  { return ourDescribe(ours.PFlagFromGoFlag(f)) }
+func (ourAPI) FlagFromGo(f *goflag.Flag) string  { return ourDescribe(ourgo.PFlagFromGoFlag(f)) }
 func (ourAPI) ParseSkippedFlags(a []string, fs *goflag.FlagSet) error {
-	return ours.ParseSkippedFlags(a, fs)
+	return ourgo.ParseSkippedFlags(a, fs)
 }
 
 func ourDescribe(f *ours.Flag) string {

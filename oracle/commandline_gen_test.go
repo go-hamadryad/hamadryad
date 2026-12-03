@@ -103,7 +103,28 @@ func parseSurface(t *testing.T, dir string) map[string]string {
 func TestExportedSurfaceMatchesUpstream(t *testing.T) {
 	up := parseSurface(t, upstreamPflagDir(t))
 	our := parseSurface(t, "../pflag")
+	gof := parseSurface(t, "../pflag/goflag")
+	// The std flag bridge is in pflag/goflag, so that pflag does not import
+	// the std flag package: upstream's methods there are functions taking the
+	// *FlagSet first (signatures differ by that parameter, so only the name is
+	// compared), and pflag has the one hook they need.
+	moved := map[string]string{
+		"func PFlagFromGoFlag":            "func PFlagFromGoFlag",
+		"func ParseSkippedFlags":          "func ParseSkippedFlags",
+		"method *FlagSet.AddGoFlag":       "func AddGoFlag",
+		"method *FlagSet.AddGoFlagSet":    "func AddGoFlagSet",
+		"method *FlagSet.CopyToGoFlagSet": "func CopyToGoFlagSet",
+	}
 	for k, sig := range up {
+		if to, isMoved := moved[k]; isMoved {
+			if _, ok := gof[to]; !ok {
+				t.Errorf("%s: not in pflag/goflag as %s", k, to)
+			}
+			if _, ok := our[k]; ok {
+				t.Errorf("%s: still in pflag, which must not import std flag", k)
+			}
+			continue
+		}
 		got, ok := our[k]
 		if !ok {
 			t.Errorf("missing %s", k)

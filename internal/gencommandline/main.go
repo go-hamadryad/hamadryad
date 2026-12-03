@@ -118,6 +118,11 @@ func generate(upDir, oursDir, outName string) ([]byte, error) {
 	upM := methodParams(fset, ups)
 	var fns []fn
 	for _, f := range ups {
+		// The std flag bridge lives in pflag/goflag, so that pflag does not
+		// import the std flag package: its functions are not copied here.
+		if filepath.Base(fset.File(f.Pos()).Name()) == "golangflag.go" {
+			continue
+		}
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || fd.Recv != nil || !fd.Name.IsExported() || fd.Body == nil || have[fd.Name.Name] {
