@@ -27,6 +27,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -55,10 +56,11 @@ var unquote = strconv.Unquote
 const (
 	modPath     = "github.com/go-hamadryad/hamadryad"
 	upstreamDir = "github.com/spf13/"
-	// pflagRequire is what the cobra shim requires of pflag: a consumer that
-	// resolves the shim through its module path reads its requirements from the
-	// shim's go.mod.
-	pflagRequire = "v1.1.0"
+	// pflagRequire is what the cobra shim requires of pflag: exactly what
+	// upstream cobra v1.10.2's go.mod requires, so a go.mod tidied against that
+	// cobra needs only the two replace lines (a test reads upstream's go.mod
+	// and compares).
+	pflagRequire = "v1.0.9"
 )
 
 // shimModule is one module to write.
@@ -410,19 +412,89 @@ func generate(src, out, goVersion string) ([]string, error) {
 	return wrote, nil
 }
 
+// resolve returns p absolute with its symlinks evaluated; the part of p that
+// does not exist yet is kept as written, below the longest part that does.
+func resolve(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil || filepath.Dir(p) == p {
+		return cmp.Or(r, p)
+	}
+	return filepath.Join(resolve(filepath.Dir(p)), filepath.Base(p))
+}
+
+// within reports whether p is dir or lies below it (both resolved).
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// checkOut refuses an output directory that the run would write over its own
+// sources: one that is, or contains, the source tree, or one inside the cobra
+// or pflag tree that is read. A directory elsewhere below src (dropin/) is fine.
+func checkOut(src, out string) error {
+	s, o := resolve(src), resolve(out)
+	if within(o, s) || within(filepath.Join(s, "cobra"), o) || within(filepath.Join(s, "pflag"), o) {
+		return fmt.Errorf("--out %s would overwrite the sources under --src %s", out, src)
+	}
+	return nil
+}
+
+// rename is os.Rename, replaceable by a test.
+var rename = os.Rename
+
+// generateAtomic writes the shim modules into a temporary directory next to
+// out, and moves each into place once all are written: a failed run leaves out
+// as it was. A go.sum of an existing module (written by go mod tidy, not by us)
+// is kept.
+func generateAtomic(src, out, goVersion string) ([]string, error) {
+	parent := filepath.Dir(filepath.Clean(out))
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp(parent, ".shimgen-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	made, err := generate(src, tmp, goVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return nil, err
+	}
+	var wrote []string
+	for _, d := range made {
+		final := filepath.Join(out, filepath.Base(d))
+		_ = os.Rename(filepath.Join(final, "go.sum"), filepath.Join(d, "go.sum"))
+		_ = os.RemoveAll(final)
+		if err := rename(d, final); err != nil {
+			return nil, err
+		}
+		wrote = append(wrote, final)
+	}
+	return wrote, nil
+}
+
 // RootCmd is the command line.
 func RootCmd() *cobra.Command {
 	var src, out, goVersion string
 	cmd := &cobra.Command{
-		Use:          "shimgen --src DIR --out DIR",
-		Short:        "Write hamadryad's pflag and cobra as modules that carry the spf13 paths",
-		SilenceUsage: true,
-		Args:         cobra.NoArgs,
+		Use:           "shimgen --src DIR --out DIR",
+		Short:         "Write hamadryad's pflag and cobra as modules that carry the spf13 paths",
+		SilenceUsage:  true,
+		SilenceErrors: true, // main prints the error, once
+		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if out == "" {
 				return fmt.Errorf("--out is required")
 			}
-			wrote, err := generate(src, out, goVersion)
+			if err := checkOut(src, out); err != nil {
+				return err
+			}
+			wrote, err := generateAtomic(src, out, goVersion)
 			if err != nil {
 				return err
 			}

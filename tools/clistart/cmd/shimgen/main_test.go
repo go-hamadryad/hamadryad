@@ -248,7 +248,7 @@ func TestGenerate(t *testing.T) {
 		}
 		return string(b)
 	}
-	if got, want := read("cobra/go.mod"), "module github.com/spf13/cobra\n\ngo 1.24\n\nrequire (\n\tgithub.com/cpuguy83/go-md2man/v2 v2.0.6\n\tgithub.com/spf13/pflag v1.1.0\n)\n\nrequire github.com/russross/blackfriday/v2 v2.1.0 // indirect\n"; got != want {
+	if got, want := read("cobra/go.mod"), "module github.com/spf13/cobra\n\ngo 1.24\n\nrequire (\n\tgithub.com/cpuguy83/go-md2man/v2 v2.0.6\n\tgithub.com/spf13/pflag v1.0.9\n)\n\nrequire github.com/russross/blackfriday/v2 v2.1.0 // indirect\n"; got != want {
 		t.Errorf("cobra go.mod = %q, want %q", got, want)
 	}
 	for _, p := range []string{"pflag/go.mod", "pflag-bridge/go.mod"} {
@@ -604,7 +604,7 @@ func TestRealShimBuildsAsUpstreamPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := filepath.Join(out, "app")
-	write(t, filepath.Join(app, "go.mod"), "module example.com/app\n\ngo 1.24\n\nrequire (\n\tgithub.com/spf13/cobra v1.10.2\n\tgithub.com/spf13/pflag v1.1.0\n)\n\nreplace github.com/spf13/cobra => "+filepath.Join(out, "shim", "cobra")+"\n\nreplace github.com/spf13/pflag => "+filepath.Join(out, "shim", "pflag")+"\n")
+	write(t, filepath.Join(app, "go.mod"), "module example.com/app\n\ngo 1.24\n\nrequire (\n\tgithub.com/spf13/cobra v1.10.2\n\tgithub.com/spf13/pflag v1.0.9\n)\n\nreplace github.com/spf13/cobra => "+filepath.Join(out, "shim", "cobra")+"\n\nreplace github.com/spf13/pflag => "+filepath.Join(out, "shim", "pflag")+"\n")
 	write(t, filepath.Join(app, "main.go"), "package main\n\nimport (\n\t\"github.com/spf13/cobra\"\n\t\"github.com/spf13/pflag\"\n)\n\nfunc main() {\n\tvar fs *pflag.FlagSet\n\t_ = fs\n\t_ = (&cobra.Command{Use: \"x\"}).Execute()\n}\n")
 	cmd := exec.Command("go", "build", "-o", filepath.Join(out, "app.bin"), ".")
 	cmd.Dir = app

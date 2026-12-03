@@ -80,15 +80,13 @@ func TestReplaceByModulePathBuilds(t *testing.T) {
 		})
 	})
 	app := t.TempDir()
-	write(t, filepath.Join(app, "go.sum"), sums.String())
-	write(t, filepath.Join(app, "go.mod"), "module example.com/app\n\ngo 1.24\n\nrequire (\n\tgithub.com/spf13/cobra v1.10.2\n\tgithub.com/spf13/pflag v1.1.0\n)\n\n"+
-		"replace github.com/spf13/cobra => "+modPath+"/dropin/cobra "+ver+"\n\n"+
-		"replace github.com/spf13/pflag => "+modPath+"/dropin/pflag "+ver+"\n")
+	write(t, filepath.Join(app, "go.mod"), "module example.com/app\n\ngo 1.24\n\nrequire github.com/spf13/cobra v1.10.2\n")
 	write(t, filepath.Join(app, "main.go"), "package main\n\nimport (\n\t\"os\"\n\n\t\"github.com/spf13/cobra\"\n\t\"github.com/spf13/cobra/doc\"\n\t\"github.com/spf13/pflag\"\n)\n\nfunc main() {\n\tc := &cobra.Command{Use: \"x\", Run: func(*cobra.Command, []string) {}}\n\tvar s string\n\tc.Flags().StringVar(&s, \"s\", \"\", \"u\")\n\t_ = pflag.CommandLine\n\tif len(os.Args) > 1 && os.Args[1] == \"doc\" {\n\t\t_ = doc.GenMarkdown(c, os.Stdout)\n\t\treturn\n\t}\n\t_ = c.Execute()\n}\n")
+	mode := "-mod=mod"
 	run := func(args ...string) string {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = app
-		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off", "GOTOOLCHAIN=local", "GOMODCACHE="+cache,
+		cmd.Env = append(os.Environ(), "GOFLAGS="+mode, "GOWORK=off", "GOTOOLCHAIN=local", "GOMODCACHE="+cache,
 			"GOPROXY=file://"+proxy+",https://proxy.golang.org")
 		var b bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &b, &b
@@ -97,6 +95,27 @@ func TestReplaceByModulePathBuilds(t *testing.T) {
 		}
 		return b.String()
 	}
+	// The consumer as it is before the drop-in: tidied against upstream cobra
+	// v1.10.2. Then ONLY the two replace lines (and the hashes of the served
+	// modules) are added, and the default -mod=readonly must build it: the
+	// shim's requirements may not ask the consumer's go.mod for anything.
+	run("mod", "tidy")
+	gomod, err := os.ReadFile(filepath.Join(app, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "github.com/spf13/pflag " + pflagRequire; !strings.Contains(string(gomod), want) {
+		t.Fatalf("go.mod tidied against upstream cobra:\n%s\nwant %q: pflagRequire is not what upstream cobra requires", gomod, want)
+	}
+	gosum, err := os.ReadFile(filepath.Join(app, "go.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(app, "go.sum"), string(gosum)+sums.String())
+	write(t, filepath.Join(app, "go.mod"), string(gomod)+
+		"\nreplace github.com/spf13/cobra => "+modPath+"/dropin/cobra "+ver+"\n\n"+
+		"replace github.com/spf13/pflag => "+modPath+"/dropin/pflag "+ver+"\n")
+	mode = "-mod=readonly"
 	run("build", "-o", "app.bin", ".")
 	out := run("list", "-m", "-f", "{{.Path}} {{.Replace}}", "github.com/spf13/cobra", "github.com/spf13/pflag")
 	for _, want := range []string{"github.com/spf13/cobra " + modPath + "/dropin/cobra " + ver, "github.com/spf13/pflag " + modPath + "/dropin/pflag " + ver} {

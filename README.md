@@ -41,18 +41,22 @@ replace github.com/spf13/cobra => github.com/go-hamadryad/hamadryad/dropin/cobra
 replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag vX.Y.Z
 ```
 
-Keep your existing `require github.com/spf13/... v1.10.2 / v1.1.0` lines.
-`dropin/cobra` carries `cobra/doc` as upstream does (go-md2man and yaml become
-requirements, as upstream's are).
+Use the SAME `vX.Y.Z` on every `dropin` replace line (the three modules are
+tagged together). Keep your existing `require github.com/spf13/cobra v1.10.2` and
+`require github.com/spf13/pflag` lines as `go mod tidy` wrote them against
+upstream cobra: `dropin/cobra` requires pflag v1.0.9, exactly what upstream cobra
+v1.10.2 requires, so the two `replace` lines are all a go.mod needs (tested with
+the default `-mod=readonly`). `dropin/cobra` carries `cobra/doc` as upstream does
+(go-md2man and yaml become requirements, as upstream's are).
 
 **The `flag` bridge costs start-up.** Upstream has `(*pflag.FlagSet).AddGoFlagSet`,
-`AddGoFlag`, `CopyToGoFlagSet` and `pflag.PFlagFromGoFlag`, which need the std
-`flag` package; linking it costs every binary 2 allocations and about 53 KB before
-`main`. `dropin/pflag` leaves them out, so a program that does not use them starts
-with exactly the allocations of the import-path build (measured in
-`oracle/dropin_test.go`). A program that calls them replaces `dropin/pflag` by
-`dropin/pflag-bridge`, which has upstream's methods and pays the 2 allocations
-(a program that calls them does not compile against `dropin/pflag`):
+`AddGoFlag`, `CopyToGoFlagSet`, `pflag.PFlagFromGoFlag` and `pflag.ParseSkippedFlags`,
+which need the std `flag` package; linking it costs every binary 2 allocations and
+about 53 KB before `main`. `dropin/pflag` leaves them out, so a program that does
+not use them starts with exactly the allocations of the import-path build (measured
+in `oracle/dropin_test.go`). A program or any of its dependencies that calls them
+replaces `dropin/pflag` by `dropin/pflag-bridge`, which has upstream's methods and
+pays the 2 allocations (such a program does not compile against `dropin/pflag`):
 
 ```
 replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag-bridge vX.Y.Z

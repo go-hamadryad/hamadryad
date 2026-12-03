@@ -270,10 +270,7 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          # The shim cobra requires pflag v1.1.0: the pilot's go.mod says so too,
-          # or go refuses with "updates to go.mod needed".
           go mod edit \
-            -require github.com/spf13/pflag@v1.1.0 \
             -replace github.com/spf13/cobra=$GITHUB_WORKSPACE/out/shim/cobra \
             -replace github.com/spf13/pflag=$GITHUB_WORKSPACE/out/shim/pflag
           go build -buildvcs=false -o ../out/hamadryad ${{ matrix.pkg }}

@@ -47,8 +47,11 @@ the packages name the upstream paths. `cobra/doc` is a module of its own in
 hamadryad (so the core has no third-party dependency) but a package of the
 upstream cobra module, so in the drop-in it is a plain sub-package of
 `dropin/cobra`, and that module's `go.mod` requires what doc needs (go-md2man,
-blackfriday, yaml) and `github.com/spf13/pflag v1.1.0`. Only `go.mod` of a
-replacement is read for the module graph, hence that last requirement.
+blackfriday, yaml) and `github.com/spf13/pflag v1.0.9`, the version upstream
+cobra v1.10.2 requires (a higher one would make a consumer's go.mod, tidied
+against upstream, need an update; a test builds such a consumer with the default
+`-mod=readonly`). Only `go.mod` of a replacement is read for the module graph,
+hence that last requirement.
 
 Every copied Go file starts with a `Code generated ... DO NOT EDIT.` line, so
 tools that skip generated code skip the copies; the code is swept and tested where
@@ -61,8 +64,9 @@ build).
 
 ## The std `flag` bridge
 
-Upstream's `AddGoFlagSet` and its three companions are methods of
-`*pflag.FlagSet`; hamadryad's package `pflag` must never link std `flag` (user
+Upstream's `AddGoFlagSet` and its companions (`AddGoFlag`, `CopyToGoFlagSet`,
+`PFlagFromGoFlag`, `ParseSkippedFlags`; the first three are methods of
+`*pflag.FlagSet`) need std `flag`: hamadryad's package `pflag` must never link std `flag` (user
 decision 2026-12-03, gate `TestNoStdFlagInPflagOrCobraDeps`), and a method with a
 `*flag.FlagSet` parameter cannot exist without the import. Two modules, one
 choice per consumer:
@@ -96,14 +100,15 @@ own tag `cobra/doc/vX.Y.Z` for import-path users.
 ```
 require (
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.1.0
+	github.com/spf13/pflag v1.0.9
 )
 
 replace github.com/spf13/cobra => github.com/go-hamadryad/hamadryad/dropin/cobra vX.Y.Z
 replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag vX.Y.Z
 ```
 
-then `go mod tidy`. A local checkout works too (`=> ../hamadryad/dropin/cobra`).
+with the SAME `vX.Y.Z` on both lines (and on `dropin/pflag-bridge` if used), then
+`go mod tidy`. A local checkout works too (`=> ../hamadryad/dropin/cobra`).
 
 ## A consumer that cannot use `replace`
 
