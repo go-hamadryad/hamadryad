@@ -23,7 +23,7 @@ func (f *Flag) defaultIsZeroValue() bool {
 		return f.DefValue == "0"
 	case *stringValue:
 		return f.DefValue == ""
-	case *stringSliceValue, *stringArrayValue:
+	case *sliceValue[int], *stringSliceValue, *stringArrayValue: // sliceValue[int] is intSlice
 		return f.DefValue == "[]"
 	default:
 		switch f.DefValue {
