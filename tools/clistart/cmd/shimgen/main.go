@@ -424,19 +424,50 @@ func resolve(p string) string {
 	return filepath.Join(resolve(filepath.Dir(p)), filepath.Base(p))
 }
 
-// within reports whether p is dir or lies below it (both resolved).
-func within(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+// chain returns the file info of p and of each of its ancestors that exists.
+func chain(p string) []os.FileInfo {
+	var infos []os.FileInfo
+	for {
+		if fi, err := os.Stat(p); err == nil {
+			infos = append(infos, fi)
+		}
+		if d := filepath.Dir(p); d != p {
+			p = d
+			continue
+		}
+		return infos
+	}
+}
+
+// same reports whether a and b are the same file. A missing file (nil) is none.
+func same(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b)
 }
 
 // checkOut refuses an output directory that the run would write over its own
-// sources: one that is, or contains, the source tree, or one inside the cobra
-// or pflag tree that is read. A directory elsewhere below src (dropin/) is fine.
+// sources: one that is, or contains, the source tree, or one that is, or lies
+// inside, the cobra or pflag tree that is read. A directory elsewhere below src
+// (dropin/) is fine. Paths are compared by file identity (os.SameFile), not by
+// spelling: on a case-insensitive file system src/COBRA is src/cobra.
 func checkOut(src, out string) error {
 	s, o := resolve(src), resolve(out)
-	if within(o, s) || within(filepath.Join(s, "cobra"), o) || within(filepath.Join(s, "pflag"), o) {
-		return fmt.Errorf("--out %s would overwrite the sources under --src %s", out, src)
+	outInfo, _ := os.Stat(o)
+	read := make([]os.FileInfo, 0, 2)
+	for _, tree := range []string{"cobra", "pflag"} {
+		fi, _ := os.Stat(filepath.Join(s, tree))
+		read = append(read, fi)
+	}
+	for _, a := range chain(o) {
+		for _, r := range read {
+			if same(a, r) {
+				return fmt.Errorf("--out %s is, or is inside, a tree under --src %s that is read", out, src)
+			}
+		}
+	}
+	for _, a := range chain(s) {
+		if same(a, outInfo) {
+			return fmt.Errorf("--out %s is, or contains, --src %s", out, src)
+		}
 	}
 	return nil
 }
@@ -446,7 +477,8 @@ var rename = os.Rename
 
 // generateAtomic writes the shim modules into a temporary directory next to
 // out, and moves each into place once all are written: a failed run leaves out
-// as it was. A go.sum of an existing module (written by go mod tidy, not by us)
+// as it was (a rename that fails partway, which only an operating system error
+// can cause, leaves the modules already moved replaced and says so). A go.sum of an existing module (written by go mod tidy, not by us)
 // is kept.
 func generateAtomic(src, out, goVersion string) ([]string, error) {
 	parent := filepath.Dir(filepath.Clean(out))
@@ -471,7 +503,7 @@ func generateAtomic(src, out, goVersion string) ([]string, error) {
 		_ = os.Rename(filepath.Join(final, "go.sum"), filepath.Join(d, "go.sum"))
 		_ = os.RemoveAll(final)
 		if err := rename(d, final); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("moving %s into place (the modules before it in %v are already replaced): %w", final, wrote, err)
 		}
 		wrote = append(wrote, final)
 	}

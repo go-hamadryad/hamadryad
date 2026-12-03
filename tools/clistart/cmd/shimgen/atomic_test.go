@@ -24,7 +24,7 @@ func TestCheckOut(t *testing.T) {
 		"below the pflag tree":      filepath.Join(src, "pflag", "goflag", "new"),
 		"below the cobra tree, via": filepath.Join(link, "cobra", "doc"),
 	} {
-		if err := checkOut(src, out); err == nil || !strings.Contains(err.Error(), "would overwrite") {
+		if err := checkOut(src, out); err == nil || !strings.Contains(err.Error(), "--out") {
 			t.Errorf("%s: err = %v, want a refusal", name, err)
 		}
 	}
@@ -39,6 +39,41 @@ func TestCheckOut(t *testing.T) {
 	}
 }
 
+// On a case-insensitive file system (macOS, Windows) src/SRC, src/COBRA and
+// src/Pflag name the sources: the spelling differs, the file is the same.
+func TestCheckOutRefusesACaseChangedSpelling(t *testing.T) {
+	base := t.TempDir()
+	src := filepath.Join(base, "src")
+	write(t, filepath.Join(src, "cobra", "c.go"), "package cobra\n")
+	write(t, filepath.Join(src, "pflag", "p.go"), "package pflag\n")
+	if _, err := os.Stat(filepath.Join(base, "SRC")); err != nil {
+		t.Skip("case-sensitive file system: src and SRC are two directories")
+	}
+	for name, out := range map[string]string{
+		"SRC":          filepath.Join(base, "SRC"),
+		"src/COBRA/x":  filepath.Join(src, "COBRA", "x"),
+		"src/Pflag":    filepath.Join(src, "Pflag"),
+		"SRC/cobra/x":  filepath.Join(base, "SRC", "cobra", "x", "y"),
+		"parent, BASE": filepath.Join(filepath.Dir(src), "..", filepath.Base(filepath.Dir(src))),
+	} {
+		if err := checkOut(src, out); err == nil {
+			t.Errorf("%s: not refused", name)
+		}
+	}
+	if err := checkOut(filepath.Join(base, "SRC"), filepath.Join(src, "dropin")); err != nil {
+		t.Errorf("dropin below a case-changed --src: %v", err)
+	}
+	// The command refuses before it writes anything.
+	cmd := RootCmd()
+	cmd.SetArgs([]string{"--src", src, "--out", filepath.Join(base, "SRC")})
+	if err := cmd.Execute(); err == nil {
+		t.Error("the command accepted --out SRC")
+	}
+	if _, err := os.Stat(filepath.Join(src, "cobra", "c.go")); err != nil {
+		t.Errorf("the sources were touched: %v", err)
+	}
+}
+
 func TestRootCmdRefusesOutOverSrcAndPrintsNothing(t *testing.T) {
 	src := fakeTree(t)
 	before, err := os.ReadFile(filepath.Join(src, "pflag", "p.go"))
@@ -50,7 +85,7 @@ func TestRootCmdRefusesOutOverSrcAndPrintsNothing(t *testing.T) {
 	cmd.SetOut(&so)
 	cmd.SetErr(&so)
 	cmd.SetArgs([]string{"--src", src, "--out", src})
-	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "would overwrite") {
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "is, or contains, --src") {
 		t.Fatalf("err = %v", err)
 	}
 	if so.Len() != 0 {
