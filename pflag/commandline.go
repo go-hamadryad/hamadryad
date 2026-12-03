@@ -1,0 +1,36 @@
+package pflag
+
+import (
+	"fmt"
+	"os"
+)
+
+// CommandLine is the default set of command-line flags, parsed from os.Args.
+//
+// Upstream builds it with NewFlagSet(os.Args[0], ExitOnError) when the package
+// is initialised, which allocates for every program that starts. Here the set
+// is laid out by the linker (all its fields are constants) and only the name,
+// which is not a constant, is stored by init: a program that never defines a
+// flag on CommandLine pays no allocation for it.
+var CommandLine = &FlagSet{
+	errorHandling: ExitOnError,
+	argsLenAtDash: -1,
+	interspersed:  true,
+	SortFlags:     true,
+}
+
+func init() { CommandLine.name = os.Args[0] }
+
+// NOTE: Usage is not just defaultUsage(CommandLine)
+// because it serves (via godoc flag Usage) as the example
+// for how to write your own usage function.
+
+// Usage prints, to the set destination, a usage message documenting all defined
+// command-line flags. The function is a variable that may be changed to point to a
+// custom function. By default it prints a simple header and calls PrintDefaults; for
+// details about the format of the output and how to control it, see the documentation
+// for PrintDefaults.
+var Usage = func() {
+	_, _ = fmt.Fprintf(CommandLine.Output(), "Usage of %s:\n", os.Args[0])
+	PrintDefaults()
+}

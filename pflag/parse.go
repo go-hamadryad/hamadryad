@@ -35,8 +35,13 @@ func (f *FlagSet) fail(err error) error {
 	return err
 }
 
-// usage calls the Usage field of the flag set, or the default usage function.
+// usage calls the Usage field of the flag set, or the default usage function;
+// for CommandLine it calls the package-level Usage, as upstream does.
 func (f *FlagSet) usage() {
+	if f == CommandLine {
+		Usage()
+		return
+	}
 	if f.Usage == nil {
 		defaultUsage(f)
 		return
@@ -308,6 +313,9 @@ func (f *FlagSet) handle(err error) error {
 // are defined and before flags are accessed by the program.
 // The return value will be ErrHelp if -help was set but not defined.
 func (f *FlagSet) Parse(arguments []string) error {
+	for _, goFlagSet := range f.addedGoFlagSets {
+		_ = goFlagSet.Parse(nil)
+	}
 	f.parsed = true
 	f.args = make([]string, 0, len(arguments))
 

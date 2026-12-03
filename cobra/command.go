@@ -2111,9 +2111,11 @@ func (c *Command) updateParentsPflags() {
 		c.parentsPflags.SetNormalizeFunc(c.globNormFunc)
 	}
 
-	// Upstream merges pflag.CommandLine into the root's persistent flags
-	// here. hamadryad's pflag has no package-level CommandLine (README,
-	// "Not in it"), so there is nothing to merge.
+	// Same place and call as cobra v1.10.2 command.go:1918. With an empty
+	// CommandLine (the start-up hook case) it allocates nothing: the root's
+	// persistent flag set exists by now and AddFlagSet visits no flag
+	// (TestDesign5Allocs counts are unchanged).
+	c.Root().PersistentFlags().AddFlagSet(flag.CommandLine)
 
 	c.VisitParents(func(parent *Command) {
 		c.parentsPflags.AddFlagSet(parent.PersistentFlags())
