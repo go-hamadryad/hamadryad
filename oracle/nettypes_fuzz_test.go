@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 )
@@ -80,6 +81,14 @@ func FuzzDiffBytesHex(f *testing.F) {
 func FuzzDiffBytesBase64(f *testing.F) {
 	fuzzDiff(f, netValues["bb"], func(fs nset) { fs.BytesBase64("x", nil, "") },
 		func(fs nset) string { return gotErr(fs.GetBytesBase64("x")) })
+}
+
+// FuzzDiffTextVar drives TextVar over a netip.Addr (a TextUnmarshaler).
+func FuzzDiffTextVar(f *testing.F) {
+	var p *netip.Addr
+	fuzzDiff(f, []string{"::1", "1.2.3.4", "", "fe80::1%eth0", "1.2.3"},
+		func(fs nset) { p = new(netip.Addr); fs.TextVar(p, "x", netip.Addr{}, "") },
+		func(fs nset) string { return fmt.Sprintf("%#v", *p) })
 }
 
 func FuzzDiffTime(f *testing.F) {

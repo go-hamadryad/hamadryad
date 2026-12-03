@@ -126,6 +126,30 @@ var zcases = []zcase{
 	{"bytesBase64", func(fs zset, m int) { fs.BytesBase64("x", pick(m, []byte{}, []byte("hi"), nil), "u") }},
 }
 
+// TestDifferentialEditedDefValue overwrites Flag.DefValue (as help placeholders
+// do) with each candidate text and compares help for every type against
+// upstream, so every case of defaultIsZeroValue is exercised, not only the
+// natural defaults.
+func TestDifferentialEditedDefValue(t *testing.T) {
+	for _, c := range zcases {
+		for mode := 0; mode < 3; mode++ {
+			for _, dv := range []string{"", "0", "false", "<nil>", "[]", "0s", "x", "natural"} {
+				up := upstream.NewFlagSet("t", upstream.ContinueOnError)
+				c.def(up, mode)
+				us := ours.NewFlagSet("t", ours.ContinueOnError)
+				c.def(us, mode)
+				if dv != "natural" {
+					up.Lookup("x").DefValue = dv
+					us.Lookup("x").DefValue = dv
+				}
+				if got, want := us.FlagUsages(), up.FlagUsages(); got != want {
+					t.Errorf("%s mode %d DefValue=%q:\n ours     %q\n upstream %q", c.name, mode, dv, got, want)
+				}
+			}
+		}
+	}
+}
+
 // TestDifferentialZeroDefaultUsage pins, for every typed flag, that help hides
 // "(default ...)" for a zero, empty and nil default exactly when upstream does.
 func TestDifferentialZeroDefaultUsage(t *testing.T) {
