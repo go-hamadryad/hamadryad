@@ -179,6 +179,8 @@ func fakeTree(t *testing.T) string {
 	write(t, filepath.Join(src, "pflag", "testdata", "x"), "skip\n")
 	write(t, filepath.Join(src, "cobra", "c.go"), "package cobra\n\nimport \"github.com/go-hamadryad/hamadryad/pflag\"\n\nconst C = pflag.P\n")
 	write(t, filepath.Join(src, "cobra", "gen", "g.go"), "package gen\n\nimport _ \"github.com/go-hamadryad/hamadryad/cobra\"\n")
+	write(t, filepath.Join(src, "pflag", "internal", "goflaghook", "h.go"), "package goflaghook\n")
+	write(t, filepath.Join(src, "pflag", "x.go"), "package pflag\n\nimport _ \"github.com/go-hamadryad/hamadryad/pflag/internal/goflaghook\"\n")
 	return src
 }
 
@@ -206,12 +208,34 @@ func TestGenerate(t *testing.T) {
 	if got := read("cobra/gen/g.go"); !strings.Contains(got, `"github.com/spf13/cobra"`) || strings.Contains(got, "go-hamadryad") {
 		t.Errorf("the gen sub-package is not shimmed at cobra/gen:\n%s", got)
 	}
+	if got := read("pflag/x.go"); !strings.Contains(got, `"github.com/spf13/pflag/internal/goflaghook"`) || strings.Contains(got, "go-hamadryad") {
+		t.Errorf("pflag's internal hook import is not rewritten:\n%s", got)
+	}
+	if read("pflag/internal/goflaghook/h.go") != "package goflaghook\n" {
+		t.Error("the internal hook package is not copied into the pflag shim")
+	}
 	if read("pflag/LICENSE") != "lic\n" {
 		t.Error("licence not copied")
 	}
 	for _, gone := range []string{"pflag/p_test.go", "pflag/testdata"} {
 		if _, err := os.Stat(filepath.Join(out, gone)); err == nil {
 			t.Errorf("%s must not be copied", gone)
+		}
+	}
+}
+
+func TestGenerateFailsOnMissingSubPackage(t *testing.T) {
+	for _, sub := range subPackages {
+		src := fakeTree(t)
+		if err := os.RemoveAll(filepath.Join(src, filepath.FromSlash(sub.dir))); err != nil {
+			t.Fatal(err)
+		}
+		err := generate(src, filepath.Join(t.TempDir(), "o"), "1.24")
+		if sub.optional && err != nil {
+			t.Errorf("a tree without the optional %s must still generate: %v", sub.dir, err)
+		}
+		if !sub.optional && err == nil {
+			t.Errorf("a tree without %s must be an error", sub.dir)
 		}
 	}
 }

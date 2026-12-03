@@ -15,9 +15,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -49,7 +51,25 @@ func rewrites() map[string]string {
 	for pkg, up := range shims {
 		m[modPath+"/"+pkg] = up
 	}
+	for _, sub := range subPackages {
+		m[modPath+"/"+sub.dir] = sub.upstream
+	}
 	return m
+}
+
+// subPackages are the sub-packages that travel inside a shim module, each at
+// its upstream path. pflag's internal hook package must be among them: the
+// shim's pflag imports it, and an internal package cannot be reached from
+// another module.
+//
+// optional marks a package that older checkouts lack: the start-up pilots shim
+// an earlier release as their baseline, and it has no hook package to carry.
+var subPackages = []struct {
+	dir, upstream string
+	optional      bool
+}{
+	{"cobra/gen", "github.com/spf13/cobra/gen", false},
+	{"pflag/internal/goflaghook", "github.com/spf13/pflag/internal/goflaghook", true},
 }
 
 // edit is one replaced byte range.
@@ -150,8 +170,18 @@ func generate(src, out, goVersion string) error {
 		}
 	}
 	// The generation side of the pre-built tables lives in a sub-package of
-	// cobra; it travels inside the cobra shim, at <upstream path>/gen.
-	return copyPackage(filepath.Join(src, "cobra", "gen"), filepath.Join(out, "cobra", "gen"), m)
+	// cobra, and pflag's std flag hooks in an internal one; each travels inside
+	// its shim, at <upstream path>/<sub-directory>.
+	for _, sub := range subPackages {
+		from := filepath.Join(src, filepath.FromSlash(sub.dir))
+		if _, err := os.Stat(from); sub.optional && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := copyPackage(from, filepath.Join(out, filepath.FromSlash(sub.dir)), m); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RootCmd is the command line.

@@ -8,8 +8,10 @@
 // the typed value files of that release; the module's oracle/ tests run the
 // same argument lists through both and compare.
 //
-// Left out on purpose, to come as opt-in sub-packages: the CommandLine set
-// and its package-level functions, the goflag bridge, and the IP/net types.
+// The CommandLine set, its package-level functions (commandline.go and the
+// generated commandline_gen.go) are in, as upstream has them. The std flag
+// bridge is not in this package, which does not import std flag (every binary
+// would pay for its initialisation): it is package pflag/goflag.
 package pflag
 
 import (
@@ -113,6 +115,8 @@ type FlagSet struct {
 	interspersed  bool      // allow interspersed option/non-option args
 
 	normalizeNameFunc func(f *FlagSet, name string) NormalizedName
+
+	addedGoFlagSets []interface{ Parse([]string) error } // Parse parses each with no arguments
 }
 
 // A Flag represents the state of a flag.

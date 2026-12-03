@@ -1,0 +1,4 @@
+go test fuzz v1
+string("verbose-name")
+string("a \x60quoted\x60 usage")
+string("false")

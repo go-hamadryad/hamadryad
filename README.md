@@ -23,8 +23,7 @@ against upstream so that nothing else changes.
 > command tree is still built at run time, and the compile-time tree is a later slice.
 > The rest of this page is the intent, not features that exist.
 >
-> Differences from upstream cobra: no package-level `pflag.CommandLine` is merged
-> into the root (our pflag has none), and on Windows the "started by Explorer" check
+> Differences from upstream cobra: on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
 > third-party dependencies. The `doc` generators are in their own module,
 > `github.com/go-hamadryad/hamadryad/cobra/doc` (see "The doc generators" below).
@@ -53,8 +52,12 @@ against upstream so that nothing else changes.
 
   83,200 two-`Execute` sequences compared with upstream are all identical. Wall time
   was not measured (the machine load was too high), so no speed-up is claimed.
+- **Step 2 of [#28](https://github.com/go-hamadryad/hamadryad/issues/28)** (package-level
+  `pflag.CommandLine`, std `flag` interop, cobra merging `CommandLine`): see the pflag
+  section below. Start-up allocations are unchanged (the table above still holds;
+  the merge needs no guard because an empty `CommandLine` visits no flag).
 - **Still missing** ([#28](https://github.com/go-hamadryad/hamadryad/issues/28)):
-  the package-level `pflag.CommandLine` and std `flag` interop (step 2); `cobra/doc`
+  `cobra/doc`
   (in review, [#29](https://github.com/go-hamadryad/hamadryad/pull/29)); the drop-in
   modules (step 4); the compile-time tree (step 5, design
   [#30](https://github.com/go-hamadryad/hamadryad/issues/30)).
@@ -151,8 +154,29 @@ test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module
   uint, float32, float64, duration and bool, and the maps `stringToInt`,
   `stringToInt64` and `stringToString`, plus `IP`, `IPSlice`, `IPMask`, `IPNet`,
   `IPNetSlice`, `BytesHex`, `BytesBase64`, `Time` and `TextVar`.
-- **Not in it:** the package-level `CommandLine` functions (`pflag.String(...)`
-  and the like). Use a `FlagSet`.
+- **Package level and std `flag` interop (step 2):** `pflag.CommandLine`, `Usage`, and
+  every package-level function upstream has (`pflag.String(...)`, `Parse`, `Args`...).
+  The package-level functions are generated from upstream by `internal/gencommandline` (forwarding to `CommandLine`
+  where our `FlagSet` has the method), and a test fails if the generated file is
+  stale or the exported surface differs from upstream. `CommandLine` is a static
+  value, so it costs no allocation at start-up.
+- **Deliberate difference: the std `flag` bridge is `pflag/goflag`, not `pflag`.**
+  Neither `pflag` nor `cobra` imports the std `flag` package, because every binary
+  that does pays its initialisation before `main`: 2 allocations (271 to 273 mallocs
+  at hook-shaped start-up) and about 53 KB of binary, hooks included. A test
+  (`TestNoStdFlagInPflagOrCobraDeps`, `go list -deps`) fails if either gains it.
+  `import "github.com/go-hamadryad/hamadryad/pflag/goflag"` gives `PFlagFromGoFlag`,
+  `ParseSkippedFlags`, and `AddGoFlag`, `AddGoFlagSet`, `CopyToGoFlagSet`, which are
+  functions taking the `*pflag.FlagSet` first, as a package cannot add methods to
+  another's type: code calling `pflag.CommandLine.AddGoFlagSet(s)` becomes
+  `goflag.AddGoFlagSet(pflag.CommandLine, s)`. Behaviour is the same as upstream's
+  (an added std set is parsed by `Parse`, through hook variables in the internal
+  package `pflag/internal/goflaghook`: pflag exports nothing for the bridge, and
+  the type mapping of `CopyToGoFlagSet` lives in pflag). Strict drop-in parity, the upstream import path and method syntax, is
+  planned for the drop-in modules of step 4 of
+  [#28](https://github.com/go-hamadryad/hamadryad/issues/28). One known difference
+  in the bridge: std `PrintDefaults` on a `CopyToGoFlagSet`'d `IntSlice` names the
+  type `pflag.sliceValue[int]`, where upstream names `pflag.intSliceValue`.
 - **One deliberate difference:** `stringToInt` and `stringToInt64` print their
   pairs in sorted key order, where upstream prints them in random map order (one
   pair prints the same).
@@ -232,8 +256,10 @@ upstream's licence and `cobra/NOTICE` records the derivation. The rest of the
 repository is BSD-3-Clause. How the port differs from upstream, none of it visible
 through the exported API:
 
-- it imports our `pflag`, not spf13/pflag, so there is no merged
-  `pflag.CommandLine`;
+- it imports our `pflag`, not spf13/pflag; `updateParentsPflags` merges our
+  `pflag.CommandLine` into the root's persistent flags exactly as upstream
+  `command.go:1918` does (upstream's `flag` alias there is pflag, so the std `flag`
+  package reaches cobra only through `goflag.AddGoFlagSet(pflag.CommandLine, s)`);
 - the Windows "started by Explorer" check is ours (`mousetrap_windows.go`, plain
   `syscall`), not the `mousetrap` module, and `preExecHook` is a plain function
   instead of a nil-checked variable;
