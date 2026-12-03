@@ -134,6 +134,41 @@ func TestExportedSurfaceMatchesUpstream(t *testing.T) {
 			t.Errorf("%s: upstream %s, ours %s", k, sig, got)
 		}
 	}
+	// The other direction: nothing exported that upstream lacks, unless it is
+	// listed here with the reason. A stale entry fails as well.
+	extras := map[string]string{}
+	ownExtra := map[string]bool{}
+	for k := range our {
+		if _, inUp := up[k]; !inUp {
+			reason, ok := extras[k]
+			if !ok {
+				t.Errorf("pflag exports %s, which upstream does not have and no reason is listed", k)
+			}
+			_ = reason
+			ownExtra[k] = true
+		}
+	}
+	for k := range extras {
+		if !ownExtra[k] {
+			t.Errorf("extras lists %s, which pflag no longer exports", k)
+		}
+	}
+	// pflag/goflag exports exactly the moved bridge and what is listed here.
+	goExtras := map[string]string{}
+	movedTo := map[string]bool{}
+	for _, to := range moved {
+		movedTo[to] = true
+	}
+	for k := range gof {
+		if !movedTo[k] && goExtras[k] == "" {
+			t.Errorf("pflag/goflag exports %s: not a moved upstream name and no reason is listed", k)
+		}
+	}
+	for to := range movedTo {
+		if _, ok := gof[to]; !ok {
+			t.Errorf("pflag/goflag lacks %s", to)
+		}
+	}
 	for _, must := range []string{"var CommandLine", "var Usage", "func Parse", "func PFlagFromGoFlag", "func ParseSkippedFlags", "method *FlagSet.AddGoFlagSet", "method *FlagSet.CopyToGoFlagSet", "func VarP", "func StringP", "func BoolFuncP"} {
 		if _, ok := up[must]; !ok {
 			t.Errorf("sanity: upstream lacks %s; the comparison reads nothing", must)

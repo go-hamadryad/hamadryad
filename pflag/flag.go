@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-hamadryad/hamadryad/pflag/internal/goflaghook"
 )
 
 // ErrHelp is the error returned if the flag -help is invoked but no such flag is defined.
@@ -116,7 +118,7 @@ type FlagSet struct {
 
 	normalizeNameFunc func(f *FlagSet, name string) NormalizedName
 
-	addedGoFlagSets []interface{ Parse([]string) error } // Parse parses each with no arguments
+	addedGoFlagSets []goflaghook.Parser // Parse parses each with no arguments
 }
 
 // A Flag represents the state of a flag.

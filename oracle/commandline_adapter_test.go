@@ -44,6 +44,9 @@ type clAPI interface {
 	IntP(name, shorthand string, value int, usage string) *int
 	IntVar(p *int, name string, value int, usage string)
 	Uint8P(name, shorthand string, value uint8, usage string) *uint8
+	Int64(name string, value int64, usage string) *int64
+	Uint(name string, value uint, usage string) *uint
+	Uint64(name string, value uint64, usage string) *uint64
 	Float64(name string, value float64, usage string) *float64
 	Duration(name string, value time.Duration, usage string) *time.Duration
 	DurationVarP(p *time.Duration, name, shorthand string, value time.Duration, usage string)
@@ -116,6 +119,9 @@ func (upAPI) IntP(n, s string, v int, u string) *int {
 	return upstream.IntP(n, s, v, u)
 }
 func (upAPI) IntVar(p *int, n string, v int, u string) { upstream.IntVar(p, n, v, u) }
+func (upAPI) Int64(n string, v int64, u string) *int64    { return upstream.Int64(n, v, u) }
+func (upAPI) Uint(n string, v uint, u string) *uint       { return upstream.Uint(n, v, u) }
+func (upAPI) Uint64(n string, v uint64, u string) *uint64 { return upstream.Uint64(n, v, u) }
 func (upAPI) Uint8P(n, s string, v uint8, u string) *uint8 {
 	return upstream.Uint8P(n, s, v, u)
 }
@@ -221,6 +227,9 @@ func (ourAPI) IntP(n, s string, v int, u string) *int {
 	return ours.IntP(n, s, v, u)
 }
 func (ourAPI) IntVar(p *int, n string, v int, u string) { ours.IntVar(p, n, v, u) }
+func (ourAPI) Int64(n string, v int64, u string) *int64    { return ours.Int64(n, v, u) }
+func (ourAPI) Uint(n string, v uint, u string) *uint       { return ours.Uint(n, v, u) }
+func (ourAPI) Uint64(n string, v uint64, u string) *uint64 { return ours.Uint64(n, v, u) }
 func (ourAPI) Uint8P(n, s string, v uint8, u string) *uint8 {
 	return ours.Uint8P(n, s, v, u)
 }

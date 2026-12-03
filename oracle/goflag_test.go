@@ -166,6 +166,9 @@ func TestCopyToGoFlagSetDifferential(t *testing.T) {
 	got := clRun(t, 0, nil, func(a clAPI, out *bytes.Buffer) string {
 		a.String("s", "sd", "a string")
 		a.Int("i", 1, "an int")
+		a.Int64("i64", -7, "an int64")
+		a.Uint("u", 8, "a uint")
+		a.Uint64("u64", 9, "a uint64")
 		a.IntP("j", "j", 2, "an int, shorthand")
 		a.Bool("b", true, "a bool")
 		a.Duration("d", 2*time.Second, "a duration")
@@ -183,12 +186,12 @@ func TestCopyToGoFlagSetDifferential(t *testing.T) {
 		gs.SetOutput(out)
 		a.CopyToGoFlagSet(gs)
 		gs.PrintDefaults()
-		perr := gs.Parse([]string{"-s", "new", "-i", "5", "-b=false", "-d", "1m", "-f", "2.5", "-cv", "xyz", "-ss", "q"})
+		perr := gs.Parse([]string{"-s", "new", "-i", "5", "-i64", "-70", "-u", "80", "-u64", "90", "-b=false", "-d", "1m", "-f", "2.5", "-cv", "xyz", "-ss", "q"})
 		var sb strings.Builder
 		gs.VisitAll(func(f *goflag.Flag) { fmt.Fprintf(&sb, "%s=%s|%s ", f.Name, f.Value, f.DefValue) })
 		return fmt.Sprintf("perr=%v\nvalues=%s\nlookup=%s\nout=%q", perr, sb.String(), a.Lookup("s"), out.String())
 	})
-	for _, want := range []string{"(DEPRECATED: use s)", "perr=<nil>", "s=new|sd", "cv=XYZ"} {
+	for _, want := range []string{"(DEPRECATED: use s)", "perr=<nil>", "s=new|sd", "cv=XYZ", "i64=-70|-7", "u=80|8", "u64=90|9", "i=5|1", "d=1m0s|2s", "f=2.5|1.5"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sanity: no %q in\n%s", want, got)
 		}

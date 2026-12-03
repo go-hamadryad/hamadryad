@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/go-hamadryad/hamadryad/pflag"
+	"github.com/go-hamadryad/hamadryad/pflag/internal/goflaghook"
 )
 
 // go test flags prefixes
@@ -121,22 +122,7 @@ func AddGoFlagSet(f *pflag.FlagSet, newSet *flag.FlagSet) {
 	newSet.VisitAll(func(goflag *flag.Flag) {
 		AddGoFlag(f, goflag)
 	})
-	f.AddGoParser(newSet)
-}
-
-// own returns v as a *T when it is the pflag package's own value type of that
-// name (upstream type-switches on those unexported types, which another
-// package cannot name; their underlying type is T).
-func own[T any](v pflag.Value, name string) (*T, bool) {
-	t := reflect.TypeOf(v)
-	if t == nil || t.Kind() != reflect.Pointer {
-		return nil, false
-	}
-	if e := t.Elem(); e.PkgPath() != reflect.TypeOf(pflag.Flag{}).PkgPath() || e.Name() != name {
-		return nil, false
-	}
-	p, ok := reflect.ValueOf(v).Convert(reflect.TypeOf((*T)(nil))).Interface().(*T)
-	return p, ok
+	goflaghook.AddParser(f, newSet)
 }
 
 // CopyToGoFlagSet will add all current flags to the given Go flag set.
@@ -150,21 +136,24 @@ func CopyToGoFlagSet(f *pflag.FlagSet, newSet *flag.FlagSet) {
 			usage += " (DEPRECATED: " + fl.Deprecated + ")"
 		}
 
-		if p, ok := own[string](fl.Value, "stringValue"); ok {
+		// pflag maps its own scalar value types to pointers to their storage.
+		p, _ := goflaghook.ScalarPointer(fl.Value)
+		switch p := p.(type) {
+		case *string:
 			newSet.StringVar(p, fl.Name, *p, usage)
-		} else if p, ok := own[int](fl.Value, "intValue"); ok {
+		case *int:
 			newSet.IntVar(p, fl.Name, *p, usage)
-		} else if p, ok := own[int64](fl.Value, "int64Value"); ok {
+		case *int64:
 			newSet.Int64Var(p, fl.Name, *p, usage)
-		} else if p, ok := own[uint](fl.Value, "uintValue"); ok {
+		case *uint:
 			newSet.UintVar(p, fl.Name, *p, usage)
-		} else if p, ok := own[uint64](fl.Value, "uint64Value"); ok {
+		case *uint64:
 			newSet.Uint64Var(p, fl.Name, *p, usage)
-		} else if p, ok := own[time.Duration](fl.Value, "durationValue"); ok {
+		case *time.Duration:
 			newSet.DurationVar(p, fl.Name, *p, usage)
-		} else if p, ok := own[float64](fl.Value, "float64Value"); ok {
+		case *float64:
 			newSet.Float64Var(p, fl.Name, *p, usage)
-		} else {
+		default:
 			newSet.Var(fl.Value, fl.Name, usage)
 		}
 	})

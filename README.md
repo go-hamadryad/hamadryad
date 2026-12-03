@@ -169,8 +169,9 @@ test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module
   functions taking the `*pflag.FlagSet` first, as a package cannot add methods to
   another's type: code calling `pflag.CommandLine.AddGoFlagSet(s)` becomes
   `goflag.AddGoFlagSet(pflag.CommandLine, s)`. Behaviour is the same as upstream's
-  (an added std set is parsed by `Parse`, through `FlagSet.AddGoParser`, which is
-  ours alone). Strict drop-in parity, the upstream import path and method syntax, is
+  (an added std set is parsed by `Parse`, through hook variables in the internal
+  package `pflag/internal/goflaghook`: pflag exports nothing for the bridge, and
+  the type mapping of `CopyToGoFlagSet` lives in pflag). Strict drop-in parity, the upstream import path and method syntax, is
   planned for the drop-in modules of step 4 of
   [#28](https://github.com/go-hamadryad/hamadryad/issues/28). One known difference
   in the bridge: std `PrintDefaults` on a `CopyToGoFlagSet`'d `IntSlice` names the
