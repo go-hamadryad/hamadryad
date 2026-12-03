@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/cpuguy83/go-md2man/v2 v2.0.6
-	github.com/go-hamadryad/hamadryad v0.4.3
+	github.com/go-hamadryad/hamadryad v0.5.2
 	go.yaml.in/yaml/v3 v3.0.4
 )
 
