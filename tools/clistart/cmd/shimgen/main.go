@@ -15,9 +15,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -59,9 +61,15 @@ func rewrites() map[string]string {
 // its upstream path. pflag's internal hook package must be among them: the
 // shim's pflag imports it, and an internal package cannot be reached from
 // another module.
-var subPackages = []struct{ dir, upstream string }{
-	{"cobra/gen", "github.com/spf13/cobra/gen"},
-	{"pflag/internal/goflaghook", "github.com/spf13/pflag/internal/goflaghook"},
+//
+// optional marks a package that older checkouts lack: the start-up pilots shim
+// an earlier release as their baseline, and it has no hook package to carry.
+var subPackages = []struct {
+	dir, upstream string
+	optional      bool
+}{
+	{"cobra/gen", "github.com/spf13/cobra/gen", false},
+	{"pflag/internal/goflaghook", "github.com/spf13/pflag/internal/goflaghook", true},
 }
 
 // edit is one replaced byte range.
@@ -165,7 +173,11 @@ func generate(src, out, goVersion string) error {
 	// cobra, and pflag's std flag hooks in an internal one; each travels inside
 	// its shim, at <upstream path>/<sub-directory>.
 	for _, sub := range subPackages {
-		if err := copyPackage(filepath.Join(src, filepath.FromSlash(sub.dir)), filepath.Join(out, filepath.FromSlash(sub.dir)), m); err != nil {
+		from := filepath.Join(src, filepath.FromSlash(sub.dir))
+		if _, err := os.Stat(from); sub.optional && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := copyPackage(from, filepath.Join(out, filepath.FromSlash(sub.dir)), m); err != nil {
 			return err
 		}
 	}

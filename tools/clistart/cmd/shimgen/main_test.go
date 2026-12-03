@@ -230,7 +230,11 @@ func TestGenerateFailsOnMissingSubPackage(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(src, filepath.FromSlash(sub.dir))); err != nil {
 			t.Fatal(err)
 		}
-		if err := generate(src, filepath.Join(t.TempDir(), "o"), "1.24"); err == nil {
+		err := generate(src, filepath.Join(t.TempDir(), "o"), "1.24")
+		if sub.optional && err != nil {
+			t.Errorf("a tree without the optional %s must still generate: %v", sub.dir, err)
+		}
+		if !sub.optional && err == nil {
 			t.Errorf("a tree without %s must be an error", sub.dir)
 		}
 	}
