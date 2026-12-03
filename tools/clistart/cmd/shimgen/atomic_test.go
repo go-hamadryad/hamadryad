@@ -109,11 +109,11 @@ func TestGenerateAtomicErrors(t *testing.T) {
 	src := fakeTree(t)
 	file := filepath.Join(t.TempDir(), "f")
 	write(t, file, "x")
-	if _, err := generateAtomic(src, filepath.Join(file, "sub", "out"), "1.24"); err == nil {
-		t.Error("a parent below a file must fail")
+	if _, err := generateAtomic(src, filepath.Join(file, "sub", "out"), "1.24"); err == nil || !strings.Contains(err.Error(), "parent of --out") {
+		t.Errorf("a parent below a file: err = %v", err)
 	}
-	if _, err := generateAtomic(src, file, "1.24"); err == nil {
-		t.Error("an output that is a file must fail")
+	if _, err := generateAtomic(src, file, "1.24"); err == nil || !strings.Contains(err.Error(), "making --out") {
+		t.Errorf("an output that is a file: err = %v", err)
 	}
 	ro := t.TempDir()
 	if err := os.Chmod(ro, 0o500); err != nil {
@@ -124,8 +124,8 @@ func TestGenerateAtomicErrors(t *testing.T) {
 		f.Close()
 		t.Skip("directory permissions are not enforced here")
 	}
-	if _, err := generateAtomic(src, filepath.Join(ro, "out"), "1.24"); err == nil {
-		t.Error("an unwritable parent must fail")
+	if _, err := generateAtomic(src, filepath.Join(ro, "out"), "1.24"); err == nil || !strings.Contains(err.Error(), "temporary directory") {
+		t.Errorf("an unwritable parent: err = %v", err)
 	}
 	old := rename
 	rename = func(string, string) error { return errors.New("no") }

@@ -451,11 +451,11 @@ var rename = os.Rename
 func generateAtomic(src, out, goVersion string) ([]string, error) {
 	parent := filepath.Dir(filepath.Clean(out))
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("making the parent of --out: %w", err)
 	}
 	tmp, err := os.MkdirTemp(parent, ".shimgen-")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("making a temporary directory: %w", err)
 	}
 	defer os.RemoveAll(tmp)
 	made, err := generate(src, tmp, goVersion)
@@ -463,7 +463,7 @@ func generateAtomic(src, out, goVersion string) ([]string, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("making --out: %w", err)
 	}
 	var wrote []string
 	for _, d := range made {
