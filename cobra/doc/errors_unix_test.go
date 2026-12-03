@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -20,21 +21,36 @@ import (
 	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
-func noFileWrites(t *testing.T) {
+const childEnv = "DOC_TEST_NO_FILE_WRITES"
+
+// noFileWrites reports whether the caller is the child that runs the test body
+// with RLIMIT_FSIZE at 0. The limit must never be set in the test binary that
+// go test supervises: it writes its own test log, and that write would fail.
+// So the first call re-executes the test binary on this one test; the parent
+// checks the child's verdict and the caller returns when it gets false.
+func noFileWrites(t *testing.T) bool {
 	t.Helper()
-	var old syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
-		t.Skip(err)
+	if os.Getenv(childEnv) == t.Name() {
+		var old syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+			t.Skip(err)
+		}
+		signal.Ignore(syscall.SIGXFSZ)
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 0, Max: old.Max}); err != nil {
+			t.Skip(err)
+		}
+		return true // the child exits with the test; the limit is never lifted
 	}
-	signal.Ignore(syscall.SIGXFSZ)
-	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 0, Max: old.Max}); err != nil {
-		signal.Reset(syscall.SIGXFSZ)
-		t.Skip(err)
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+	cmd.Env = append(os.Environ(), childEnv+"="+t.Name())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child run failed: %v\n%s", err, out)
 	}
-	t.Cleanup(func() {
-		_ = syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old)
-		signal.Reset(syscall.SIGXFSZ)
-	})
+	if !bytes.Contains(out, []byte("--- PASS: "+t.Name())) && !bytes.Contains(out, []byte("--- SKIP: "+t.Name())) {
+		t.Fatalf("child did not run the test:\n%s", out)
+	}
+	return false
 }
 
 func errTree() (root, child *cobra.Command) {
@@ -109,13 +125,15 @@ func TestErrLeafFileCannotBeCreated(t *testing.T) {
 }
 
 func TestErrBodyWriteFails(t *testing.T) {
+	if !noFileWrites(t) {
+		return
+	}
 	for _, g := range treeGens() {
 		if g.name == "man" {
 			continue // the man tree writes the body only: covered below
 		}
 		_, child := errTree()
 		dir := t.TempDir()
-		noFileWrites(t)
 		err := g.run(child, dir, empty)
 		if !errors.Is(err, syscall.EFBIG) {
 			t.Errorf("%s: want EFBIG from the body write, got %v", g.name, err)
@@ -126,13 +144,15 @@ func TestErrBodyWriteFails(t *testing.T) {
 // A failing prepender write must stop before the page is generated: the page
 // generation adds the help flag to the command, so its absence is the witness.
 func TestErrPrependerWriteFails(t *testing.T) {
+	if !noFileWrites(t) {
+		return
+	}
 	for _, g := range treeGens() {
 		if g.name == "man" {
 			continue
 		}
 		_, child := errTree()
 		dir := t.TempDir()
-		noFileWrites(t)
 		err := g.run(child, dir, func(string) string { return "header\n" })
 		if !errors.Is(err, syscall.EFBIG) {
 			t.Errorf("%s: want EFBIG from the prepender write, got %v", g.name, err)
@@ -144,9 +164,11 @@ func TestErrPrependerWriteFails(t *testing.T) {
 }
 
 func TestErrManTreeWriteFails(t *testing.T) {
+	if !noFileWrites(t) {
+		return
+	}
 	_, child := errTree()
 	dir := t.TempDir()
-	noFileWrites(t)
 	if err := GenManTree(child, &GenManHeader{Title: "T"}, dir); !errors.Is(err, syscall.EFBIG) {
 		t.Errorf("want EFBIG, got %v", err)
 	}

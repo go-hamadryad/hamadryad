@@ -259,6 +259,41 @@ func TestCobraDocTrees(t *testing.T) {
 	}
 }
 
+func TestCobraDocFromOptsAndYamlCustom(t *testing.T) {
+	u, o := buildUp(docTree()), buildOurs(docTree())
+	date := time.Date(2020, 3, 4, 5, 6, 7, 0, time.UTC)
+	for _, sep := range []string{"", "-", "."} {
+		ud, od := t.TempDir(), t.TempDir()
+		ue := upstreamdoc.GenManTreeFromOpts(u, upstreamdoc.GenManTreeOptions{
+			Header: &upstreamdoc.GenManHeader{Title: "T", Section: "5", Date: &date}, Path: ud, CommandSeparator: sep})
+		oe := oursdoc.GenManTreeFromOpts(o, oursdoc.GenManTreeOptions{
+			Header: &oursdoc.GenManHeader{Title: "T", Section: "5", Date: &date}, Path: od, CommandSeparator: sep})
+		if (ue == nil) != (oe == nil) {
+			t.Fatalf("sep %q: error mismatch: %v vs %v", sep, ue, oe)
+		}
+		um, om := readTree(t, ud), readTree(t, od)
+		if len(um) < 4 || len(um) != len(om) {
+			t.Errorf("sep %q: %d vs %d files", sep, len(um), len(om))
+		}
+		for n, c := range um {
+			if om[n] != c {
+				t.Errorf("sep %q: %s differs\n--- upstream\n%s\n--- ours\n%s", sep, n, c, om[n])
+			}
+		}
+	}
+
+	var us []*upstream.Command
+	var oc []*ours.Command
+	walkUp(u, func(c *upstream.Command) { us = append(us, c) })
+	walkOurs(o, func(c *ours.Command) { oc = append(oc, c) })
+	for i := range us {
+		var a, b bytes.Buffer
+		ue := upstreamdoc.GenYamlCustom(us[i], &a, func(s string) string { return "L-" + s })
+		oe := oursdoc.GenYamlCustom(oc[i], &b, func(s string) string { return "L-" + s })
+		same(t, us[i].CommandPath()+" yaml custom", a.Bytes(), b.Bytes(), ue, oe)
+	}
+}
+
 // The auto-generated tag carries today's date: with it on, both must agree
 // (compared on the same day; the run is a few milliseconds).
 func TestCobraDocAutoGenTag(t *testing.T) {

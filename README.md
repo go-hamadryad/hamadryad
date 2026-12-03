@@ -250,7 +250,10 @@ through the exported API:
 and yaml, single pages and whole trees: `GenMan`, `GenManTree`, `GenMarkdown`,
 `GenMarkdownTree`, `GenReST`, `GenReSTTree`, `GenYaml`, `GenYamlTree` and their
 `...Custom` variants), ported with the same API onto this repository's `cobra` and
-`pflag`; only the import paths changed. It is a nested module,
+`pflag`; the changes are the import paths and, in `md_docs.go` and `rest_docs.go`, the
+unexported `printOptions` and `printOptionsReST` no longer return an always-nil error.
+As upstream, the tree generators build file names from the command path unsanitised, so
+command names must come from your own code, never from user input. It is a nested module,
 `github.com/go-hamadryad/hamadryad/cobra/doc`, because upstream needs
 [go-md2man](https://github.com/cpuguy83/go-md2man) and a yaml encoder and the root
 module must keep zero third-party dependencies: `go get
