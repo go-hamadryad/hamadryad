@@ -1,0 +1,11 @@
+module github.com/spf13/cobra
+
+go 1.24
+
+require (
+	github.com/cpuguy83/go-md2man/v2 v2.0.6
+	github.com/spf13/pflag v1.1.0
+	go.yaml.in/yaml/v3 v3.0.4
+)
+
+require github.com/russross/blackfriday/v2 v2.1.0 // indirect
