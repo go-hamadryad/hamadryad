@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.5.1 fewer start-up allocations](https://img.shields.io/badge/status-v0.5.1%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.6.0 fewer start-up allocations](https://img.shields.io/badge/status-v0.6.0%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -28,7 +28,7 @@ against upstream so that nothing else changes.
 > third-party dependencies. The `doc` generators are in their own module,
 > `github.com/go-hamadryad/hamadryad/cobra/doc` (see "The doc generators" below).
 
-## v0.5.0 and v0.5.1
+## v0.5.0 to v0.6.0
 
 - **v0.5.0: pflag gains the IP, bytes, time and text types**
   ([#31](https://github.com/go-hamadryad/hamadryad/pull/31)): `IP`, `IPSlice`,
@@ -52,15 +52,33 @@ against upstream so that nothing else changes.
 
   83,200 two-`Execute` sequences compared with upstream are all identical. Wall time
   was not measured (the machine load was too high), so no speed-up is claimed.
-- **Step 2 of [#28](https://github.com/go-hamadryad/hamadryad/issues/28)** (package-level
-  `pflag.CommandLine`, std `flag` interop, cobra merging `CommandLine`): see the pflag
-  section below. Start-up allocations are unchanged (the table above still holds;
-  the merge needs no guard because an empty `CommandLine` visits no flag).
-- **Still missing** ([#28](https://github.com/go-hamadryad/hamadryad/issues/28)):
-  `cobra/doc`
-  (in review, [#29](https://github.com/go-hamadryad/hamadryad/pull/29)); the drop-in
-  modules (step 4); the compile-time tree (step 5, design
-  [#30](https://github.com/go-hamadryad/hamadryad/issues/30)).
+- **v0.5.2: pflag help prints `(default …)` exactly as upstream, case for case**,
+  including when a program overwrites `Flag.DefValue`
+  ([#33](https://github.com/go-hamadryad/hamadryad/pull/33)). The per-type allocation
+  test now subtracts the shared define-and-parse cost.
+- **cobra/doc v0.1.0** ([#29](https://github.com/go-hamadryad/hamadryad/pull/29)): the
+  nested module `github.com/go-hamadryad/hamadryad/cobra/doc` with the man, markdown,
+  reST and yaml generators, byte-identical to upstream cobra v1.10.2 `doc`. CI also
+  builds it the way a consumer does, without the `replace`. File names come from the
+  command path, unsanitised, as upstream's do.
+- **v0.6.0, step 2 of [#28](https://github.com/go-hamadryad/hamadryad/issues/28)**
+  ([#35](https://github.com/go-hamadryad/hamadryad/pull/35)): `pflag.CommandLine` and
+  every package-level function of pflag v1.1.0, and cobra merges `CommandLine` as
+  upstream does. The std `flag` bridge (`AddGoFlag`, `AddGoFlagSet`,
+  `CopyToGoFlagSet`, `PFlagFromGoFlag`, `ParseSkippedFlags`) is in the sub-package
+  `github.com/go-hamadryad/hamadryad/pflag/goflag`; the first three are functions taking
+  the `*pflag.FlagSet` first. Reason: importing std `flag` in pflag cost every binary 2
+  allocations before `main` and 53 KB, so `pflag` and `cobra` never link std `flag` now,
+  and a test gates it. A hook-shaped binary stays at 271 mallocs before `main`, as in
+  v0.5.2, and grows by 80 B stripped. Strict drop-in parity for the bridge is planned
+  with the drop-in modules (step 4). Start-up allocations are unchanged (table above).
+- **Pilot:** fleettools v0.215.0 moved 11 hooks to hamadryad v0.5.1; per hook start they
+  make 35 to 78 allocations, against 54 to 163 with cobra (table in
+  [#28](https://github.com/go-hamadryad/hamadryad/issues/28#issuecomment-7380918096)).
+  Wall time has not been measured yet.
+- **Still missing** ([#28](https://github.com/go-hamadryad/hamadryad/issues/28)): the
+  drop-in modules (step 4); the compile-time tree (step 5, slices S1 and S2 and later,
+  design [#30](https://github.com/go-hamadryad/hamadryad/issues/30)).
 
 ## v0.4.0: fewer allocations at start-up
 
