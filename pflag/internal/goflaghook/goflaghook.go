@@ -11,10 +11,9 @@ type Parser interface{ Parse([]string) error }
 // runs first with no arguments. package pflag sets it in its init.
 var AddParser func(fs any, p Parser)
 
-// ScalarPointer is set by package pflag in its init. Given a pflag.Value, it
-// returns a pointer to the value's storage when v is one of pflag's own string,
-// int, int64, uint, uint64, duration or float64 values: a *string, *int,
-// *int64, *uint, *uint64, *time.Duration or *float64 (upstream's CopyToGoFlagSet
-// type-switches on those unexported types, which pflag/goflag cannot name). The
-// compiler checks the switch inside pflag, so a rename cannot go unnoticed.
-var ScalarPointer func(v any) (p any, ok bool)
+// Pointer is implemented by pflag's own string, int, int64, uint, uint64,
+// duration and float64 values (method GoFlagPointer, pflag/goflagptr.go): it
+// returns a *string, *int, *int64, *uint, *uint64, *time.Duration or *float64
+// to the value's storage. Only pflag/goflag calls it, through this interface,
+// so the linker drops the methods from a program that does not link goflag.
+type Pointer interface{ GoFlagPointer() any }

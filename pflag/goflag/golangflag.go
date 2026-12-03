@@ -137,7 +137,10 @@ func CopyToGoFlagSet(f *pflag.FlagSet, newSet *flag.FlagSet) {
 		}
 
 		// pflag maps its own scalar value types to pointers to their storage.
-		p, _ := goflaghook.ScalarPointer(fl.Value)
+		var p any
+		if v, ok := fl.Value.(goflaghook.Pointer); ok {
+			p = v.GoFlagPointer()
+		}
 		switch p := p.(type) {
 		case *string:
 			newSet.StringVar(p, fl.Name, *p, usage)

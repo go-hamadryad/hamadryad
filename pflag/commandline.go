@@ -3,7 +3,6 @@ package pflag
 import (
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/go-hamadryad/hamadryad/pflag/internal/goflaghook"
 )
@@ -24,29 +23,7 @@ var CommandLine = &FlagSet{
 
 func init() {
 	CommandLine.name = os.Args[0]
-	goflaghook.AddParser = addGoParser // top-level functions: no allocation
-	goflaghook.ScalarPointer = scalarPointer
-}
-
-// scalarPointer is goflaghook.ScalarPointer.
-func scalarPointer(v any) (any, bool) {
-	switch value := v.(type) {
-	case *stringValue:
-		return (*string)(value), true
-	case *intValue:
-		return (*int)(value), true
-	case *int64Value:
-		return (*int64)(value), true
-	case *uintValue:
-		return (*uint)(value), true
-	case *uint64Value:
-		return (*uint64)(value), true
-	case *durationValue:
-		return (*time.Duration)(value), true
-	case *float64Value:
-		return (*float64)(value), true
-	}
-	return nil, false
+	goflaghook.AddParser = addGoParser // a top-level function: no allocation
 }
 
 // addGoParser is goflaghook.AddParser: Parse of the *FlagSet fs parses p, a
