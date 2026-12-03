@@ -3,10 +3,15 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.4.3 fewer start-up allocations](https://img.shields.io/badge/status-v0.4.3%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.5.1 fewer start-up allocations](https://img.shields.io/badge/status-v0.5.1%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
+
+**Why: faster start-up of cobra programs.** Hooks and CI tools start thousands of
+times, so what a cobra program does before it runs your code is paid thousands of
+times. hamadryad's aim is that start-up builds less, and every release is checked
+against upstream so that nothing else changes.
 
 > **Status: the flag layer, plus a first cobra core.** `pflag` is the flag library
 > cobra stands on, as a substitute for spf13/pflag. `cobra` (new in v0.2.0) is a **verbatim port of spf13/cobra v1.10.2 onto our pflag**: the whole
@@ -22,6 +27,36 @@ whose command tree is pre-built at compile time into static tables.**
 > into the root (our pflag has none), and on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
 > third-party dependencies. The `doc` generators are not ported.
+
+## v0.5.0 and v0.5.1
+
+- **v0.5.0: pflag gains the IP, bytes, time and text types**
+  ([#31](https://github.com/go-hamadryad/hamadryad/pull/31)): `IP`, `IPSlice`,
+  `IPMask`, `IPNet`, `IPNetSlice`, `BytesHex`, `BytesBase64`, `Time` and `TextVar`, with
+  their `P`/`Var`/`VarP` forms, the `Get*` getters and `ParseIPv4Mask`, ported from
+  spf13/pflag v1.1.0. They are checked against upstream by differential tests and a
+  200,000-pair differential fuzz, with 0 differences. Defining and parsing one flag of
+  each type allocates 5 fewer than upstream (for example `IP` 12 to 7; exact
+  `AllocsPerRun`, oracle `TestDesign5Allocs`).
+- **v0.5.1: the default `__complete` and `completion` commands are not built when
+  argv cannot reach them**
+  ([#32](https://github.com/go-hamadryad/hamadryad/pull/32)). Allocations (exact),
+  upstream cobra v1.10.2 / v0.4.3 / v0.5.1:
+
+  | start-up | upstream | v0.4.3 | v0.5.1 |
+  | --- | ---: | ---: | ---: |
+  | fwimg-shaped `--version` | 228 | 133 | 127 |
+  | `--help` | 691 | 511 | 505 |
+  | `info x` | 232 | 140 | 131 |
+  | replystamp-shaped hook | 125 | 53 | 46 |
+
+  83,200 two-`Execute` sequences compared with upstream are all identical. Wall time
+  was not measured (the machine load was too high), so no speed-up is claimed.
+- **Still missing** ([#28](https://github.com/go-hamadryad/hamadryad/issues/28)):
+  the package-level `pflag.CommandLine` and std `flag` interop (step 2); `cobra/doc`
+  (in review, [#29](https://github.com/go-hamadryad/hamadryad/pull/29)); the drop-in
+  modules (step 4); the compile-time tree (step 5, design
+  [#30](https://github.com/go-hamadryad/hamadryad/issues/30)).
 
 ## v0.4.0: fewer allocations at start-up
 
