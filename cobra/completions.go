@@ -768,7 +768,14 @@ func (c *Command) InitDefaultCompletionCmd(args ...string) {
 		}
 	}
 
-	completionCmd := &Command{
+	// The command and its lazy state are one allocation: they live and die
+	// together, and nothing can tell where they were allocated.
+	b := new(struct {
+		cmd Command
+		ls  lazyState
+	})
+	completionCmd := &b.cmd
+	*completionCmd = Command{
 		Use:   compCmdName,
 		Short: "Generate the autocompletion script for the specified shell",
 		Long: fmt.Sprintf(`Generate the autocompletion script for %[1]s for the specified shell.
@@ -803,9 +810,16 @@ See each sub-command's help for details on how to use the generated script.
 	// allocations of a start-up that never asks, so they are built on the first
 	// read of the children (Command.kids). What the closure reads is fixed
 	// here, where upstream read it.
-	out := c.OutOrStdout()
-	rootName := c.Root().Name()
-	disableDesc := c.CompletionOptions.DisableDescriptions
+	ls := &b.ls
+	ls.root = c
+	ls.out = c.OutOrStdout()
+	ls.rootName = c.Root().Name()
+	ls.disableDesc = c.CompletionOptions.DisableDescriptions
+	ls.haveNoDescFlag = haveNoDescFlag
+	ls.owner = completionCmd
+	// The global normalization function is the one the owner had here, where
+	// upstream's AddCommand handed it to the shells.
+	ls.norm = completionCmd.globNormFunc
 	// The length of the path the shells' parent has now is what upstream's
 	// AddCommand saw (CommandPathPadding): a later rename of the root must not
 	// change it.
@@ -818,26 +832,23 @@ See each sub-command's help for details on how to use the generated script.
 		completionCmd.commandsMaxCommandPathLen = max(completionCmd.commandsMaxCommandPathLen, pathLen+1+len(u))
 		completionCmd.commandsMaxNameLen = max(completionCmd.commandsMaxNameLen, len(u))
 	}
-	ls := &lazyState{owner: completionCmd}
-	// The global normalization function is the one the owner had here, where
-	// upstream's AddCommand handed it to the shells.
-	norm := completionCmd.globNormFunc
-	ls.build = func() {
-		// Writes the lazyState and the new shells only, never completionCmd:
-		// see lazyState.
-		shells := c.completionShells(out, rootName, disableDesc, haveNoDescFlag)
-		for _, s := range shells {
-			s.parent = completionCmd
-			if norm != nil {
-				s.SetGlobalNormalizationFunc(norm)
-			}
-		}
-		ls.shells = shells
-		ls.sorted = append([]*Command(nil), shells...)
-		sort.Sort(commandSorterByName(ls.sorted))
-		ls.built.Store(true)
-	}
 	completionCmd.lazy = ls
+}
+
+// run builds the shells, once (Command.kids runs it under the sync.Once). It
+// writes the lazyState and the new shells only, never the owner: see lazyState.
+func (ls *lazyState) run() {
+	shells := ls.root.completionShells(ls.out, ls.rootName, ls.disableDesc, ls.haveNoDescFlag)
+	for _, s := range shells {
+		s.parent = ls.owner
+		if ls.norm != nil {
+			s.SetGlobalNormalizationFunc(ls.norm)
+		}
+	}
+	ls.shells = shells
+	ls.sorted = append([]*Command(nil), shells...)
+	sort.Sort(commandSorterByName(ls.sorted))
+	ls.built.Store(true)
 }
 
 // completionShellUses are the Use (and so the names) of the shells, in the
