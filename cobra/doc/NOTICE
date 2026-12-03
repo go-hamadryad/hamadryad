@@ -1,0 +1,11 @@
+Copyright 2026 The hamadryad authors
+
+The Go files in this directory are derived from the doc package of
+spf13/cobra v1.10.2 (https://github.com/spf13/cobra), Copyright 2013-2023 The
+Cobra Authors, licensed under the Apache License, Version 2.0 (LICENSE.txt).
+The copyright and licence header of each file is kept. Changes: the import
+paths, and md_docs.go and rest_docs.go, where the unexported printOptions and
+printOptionsReST no longer return an error (it was always nil) and their call
+sites no longer test it. This module is separate from the root module so that the root
+module keeps zero third-party dependencies: it requires go-md2man and yaml, as
+upstream does.
