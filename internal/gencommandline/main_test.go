@@ -33,8 +33,8 @@ func Duration(name string, value time.Duration, usage string) *time.Duration {
 // Own is declared by us already.
 func Own() { CommandLine.x() }
 
-// NoCL does not forward.
-func NoCL() {}
+// NoCL calls another package-level function.
+func NoCL() { Duration("a", 0, "") }
 
 // Unexported is skipped.
 func unexported() { CommandLine.x() }
@@ -67,7 +67,10 @@ func TestGenerateCopiesOnlyForwardersWeLack(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}
 	}
-	for _, bad := range []string{"Own", "NoCL", "unexported", "Method", "TestX"} {
+	if !strings.Contains(s, "func NoCL() { Duration(") {
+		t.Errorf("non-forwarder not copied:\n%s", s)
+	}
+	for _, bad := range []string{"Own", "unexported", "Method", "TestX"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("unexpected %q in\n%s", bad, s)
 		}
@@ -113,7 +116,8 @@ func TestRun(t *testing.T) {
 	if c := run([]string{"-upstream", up}, &so, &se); c != 2 {
 		t.Errorf("missing flags: exit %d, want 2", c)
 	}
-	if c := run([]string{"-bogus"}, &so, &se); c != 2 {
+	// All three required flags are present, so only the parse error can give 2.
+	if c := run([]string{"-upstream", up, "-ours", ours, "-out", out, "-bogus"}, &so, &se); c != 2 {
 		t.Errorf("bad flag: exit %d, want 2", c)
 	}
 	if c := run([]string{"-upstream", filepath.Join(up, "nope"), "-ours", ours, "-out", out}, &so, &se); c != 1 {

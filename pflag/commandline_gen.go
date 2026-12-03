@@ -16,6 +16,10 @@ func Arg(i int) string { return CommandLine.Arg(i) }
 // Args returns the non-flag command-line arguments.
 func Args() []string { return CommandLine.Args() }
 
+// Bool defines a bool flag with specified name, default value, and usage string.
+// The return value is the address of a bool variable that stores the value of the flag.
+func Bool(name string, value bool, usage string) *bool { return CommandLine.Bool(name, value, usage) }
+
 // BoolFunc defines a func flag with specified name, callback function and usage string.
 //
 // The callback function will be called every time "--{name}" (or any form that matches the flag) is parsed
@@ -54,6 +58,12 @@ func BoolSliceVar(p *[]bool, name string, value []bool, usage string) {
 // BoolSliceVarP is like BoolSliceVar, but accepts a shorthand letter that can be used after a single dash.
 func BoolSliceVarP(p *[]bool, name, shorthand string, value []bool, usage string) {
 	CommandLine.BoolSliceVarP(p, name, shorthand, value, usage)
+}
+
+// BoolVar defines a bool flag with specified name, default value, and usage string.
+// The argument p points to a bool variable in which to store the value of the flag.
+func BoolVar(p *bool, name string, value bool, usage string) {
+	CommandLine.BoolVar(p, name, value, usage)
 }
 
 // BoolVarP is like BoolVar, but accepts a shorthand letter that can be used after a single dash.

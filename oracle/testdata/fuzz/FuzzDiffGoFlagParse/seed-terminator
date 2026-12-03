@@ -1,0 +1,4 @@
+go test fuzz v1
+string("--gwords=a=b")
+string("--")
+string("--gbool")

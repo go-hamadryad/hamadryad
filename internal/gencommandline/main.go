@@ -5,9 +5,10 @@
 //
 //	gencommandline -upstream <pflag dir> -ours <pflag dir> -out <file>
 //
-// A function is copied when it is exported, has no receiver, mentions
-// CommandLine in its body, and is not already declared in our package outside
-// the generated file.
+// A function is copied when it is exported, has no receiver and is not already
+// declared in our package outside the generated file: these are the
+// package-level functions (String, Bool, Parse, Lookup, ...), which either
+// forward to CommandLine or call one that does.
 package main
 
 import (
@@ -122,9 +123,6 @@ func generate(upDir, oursDir, outName string) ([]byte, error) {
 			if !ok || fd.Recv != nil || !fd.Name.IsExported() || fd.Body == nil || have[fd.Name.Name] {
 				continue
 			}
-			if !mentions(fd.Body, "CommandLine") {
-				continue
-			}
 			// Where our FlagSet has the method, forward to it rather than
 			// copy a body that may use internals ours does not have.
 			if p, ok := oursM[fd.Name.Name]; ok && p == paramList(fset, fd) && upM[fd.Name.Name] == p {
@@ -151,9 +149,10 @@ func generate(upDir, oursDir, outName string) ([]byte, error) {
 		})
 		var one bytes.Buffer
 		cfg := printer.Config{Mode: printer.UseSpaces | printer.TabIndent, Tabwidth: 8}
-		if err := cfg.Fprint(&one, fset, &printer.CommentedNode{Node: f.decl, Comments: f.file.Comments}); err != nil {
-			return nil, err
-		}
+		// Fprint fails only if the writer does or the node is malformed; a
+		// bytes.Buffer never fails and the node came from the parser, so there
+		// is no error to handle (a guard no test can flip is dead code).
+		_ = cfg.Fprint(&one, fset, &printer.CommentedNode{Node: f.decl, Comments: f.file.Comments})
 		body.Write(one.Bytes())
 		body.WriteString("\n\n")
 	}
@@ -238,18 +237,6 @@ func forward(fd *ast.FuncDecl) {
 		st = &ast.ReturnStmt{Results: []ast.Expr{call}}
 	}
 	fd.Body = &ast.BlockStmt{List: []ast.Stmt{st}}
-}
-
-// mentions reports whether n contains the identifier name.
-func mentions(n ast.Node, name string) bool {
-	found := false
-	ast.Inspect(n, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok && id.Name == name {
-			found = true
-		}
-		return !found
-	})
-	return found
 }
 
 // localImports maps the names a file's imports go by to their paths.
