@@ -40,8 +40,86 @@ func pkgDir(t *testing.T) string {
 		}
 	}
 	write("go.mod", "module example.com/tool\n\ngo 1.24\n")
-	write("main.go", "// Package main is a tool.\npackage main\n\nfunc main() {}\n")
+	write("main.go", "// Package main is a tool.\npackage main\n\nimport _ \""+HamadryadPath+"\"\n\nfunc main() {}\n")
 	return d
+}
+
+func TestCobraPathOf(t *testing.T) {
+	src := func(imports ...string) string {
+		s := "package main\n\n"
+		for _, i := range imports {
+			s += "import _ \"" + i + "\"\n"
+		}
+		return s + "\nfunc main() {}\n"
+	}
+	dir := func(files map[string]string) string {
+		d := t.TempDir()
+		for n, b := range files {
+			if err := os.WriteFile(filepath.Join(d, n), []byte(b), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d
+	}
+	for _, tc := range []struct {
+		name    string
+		files   map[string]string
+		want    string
+		errPart string
+	}{
+		{"hamadryad", map[string]string{"main.go": src(HamadryadPath)}, HamadryadPath, ""},
+		{"upstream", map[string]string{"main.go": src(CobraPath)}, CobraPath, ""},
+		{"both in one file", map[string]string{"main.go": src(HamadryadPath, CobraPath)}, "", "imports both"},
+		{"both in two files", map[string]string{"a.go": src(HamadryadPath), "b.go": src(CobraPath)}, "", "imports both"},
+		{"neither", map[string]string{"main.go": src("fmt")}, "", "imports neither"},
+		{"only a subpackage", map[string]string{"main.go": src(HamadryadPath + "/doc")}, "", "imports neither"},
+		{"a test file's import does not count", map[string]string{"main.go": src(HamadryadPath), "a_test.go": "package main\n\nimport _ \"" + CobraPath + "\"\n"}, HamadryadPath, ""},
+		{"a build-excluded file's import does not count", map[string]string{"main.go": src(HamadryadPath), "x.go": "//go:build never\n\n" + src(CobraPath)}, HamadryadPath, ""},
+		{"no Go source", map[string]string{}, "", "reading the imports"},
+		{"unparsable", map[string]string{"main.go": "package main\nimport"}, "", "reading the imports"},
+	} {
+		got, err := CobraPathOf(dir(tc.files))
+		if tc.errPart != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.errPart) {
+				t.Errorf("%s: want error containing %q, got %q, %v", tc.name, tc.errPart, got, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+	if _, err := CobraPathOf(filepath.Join(t.TempDir(), "nope")); err == nil {
+		t.Error("a missing directory must fail")
+	}
+}
+
+func TestCheckUpdateRefusesAnAmbiguousPackage(t *testing.T) {
+	d := pkgDir(t)
+	os.WriteFile(filepath.Join(d, "b.go"), []byte("package main\n\nimport _ \""+CobraPath+"\"\n"), 0o644)
+	*update = true
+	tb := &fakeTB{}
+	Check(tb, d, newRoot)
+	*update = false
+	if len(tb.fatals) != 1 || !strings.Contains(tb.fatals[0], "imports both") {
+		t.Fatalf("%+v", tb)
+	}
+	if _, err := os.Stat(filepath.Join(d, TablesFile)); err == nil {
+		t.Fatal("tables were written for an ambiguous package")
+	}
+}
+
+func TestCheckUpdateWritesTablesForTheRoutesCobra(t *testing.T) {
+	d := pkgDir(t)
+	os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n\nimport _ \""+CobraPath+"\"\n\nfunc main() {}\n"), 0o644)
+	*update = true
+	tb := &fakeTB{}
+	Check(tb, d, newRoot)
+	*update = false
+	b, _ := os.ReadFile(filepath.Join(d, TablesFile))
+	if len(tb.fatals) != 0 || !strings.Contains(string(b), "import cobra \""+CobraPath+"\"") {
+		t.Fatalf("%+v\n%s", tb, b)
+	}
 }
 
 func TestInputHashFollowsItsInputs(t *testing.T) {
@@ -134,6 +212,14 @@ func TestInputHashWhenTheWorkingDirectoryIsGone(t *testing.T) {
 func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc", Commands: []cobra.PrebuiltCommand{{Path: "tool", Sig: 0xdeadbeef, Help: "h \"q\"\n", Usage: "u\t\n"}}}
 	src, err := Source(p, "main", CobraPath)
+	if err == nil {
+		if h, herr := Source(p, "main", HamadryadPath); herr != nil || !strings.Contains(string(h), `"`+HamadryadPath+`"`) || strings.Contains(string(h), "spf13") {
+			t.Fatalf("%v\n%s", herr, h)
+		}
+		if ht := string(TestSource("main", HamadryadPath)); !strings.Contains(ht, `"`+HamadryadPath+`/gen"`) || strings.Contains(ht, "spf13") {
+			t.Fatalf("%s", ht)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,8 +7,9 @@
 // zz_hamadryad_prebuilt.go next to a generated test that asserts the tables
 // equal what RootCmd() renders at run time. The files carry the build tag
 // hamadryad, so a build without it, or against upstream cobra, is unchanged.
-// The CLI must be built against hamadryad's cobra (go.mod replace), which
-// carries the github.com/spf13/cobra path.
+// The CLI's package must import exactly one of github.com/go-hamadryad/hamadryad/cobra
+// (the default route) or github.com/spf13/cobra (the drop-in route, go.mod
+// replace); gen generates for that one and refuses both or neither.
 package main
 
 import (
@@ -36,7 +37,11 @@ func generate(dir string, out, errOut *os.File) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, gen.TestFile), gen.TestSource(pkg, gen.CobraPath), 0o644); err != nil {
+	path, err := gen.CobraPathOf(dir)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, gen.TestFile), gen.TestSource(pkg, path), 0o644); err != nil {
 		return err
 	}
 	return runGo(dir, out, errOut, "test", "-tags", "hamadryad", "-count=1", "-run", "^TestHamadryadPrebuilt$", ".", "-args", "-hamadryad.update")

@@ -12,7 +12,7 @@ import (
 func dirWithMain(t *testing.T) string {
 	t.Helper()
 	d := t.TempDir()
-	if err := os.WriteFile(filepath.Join(d, "main.go"), []byte("// c\npackage tool\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(d, "main.go"), []byte("// c\npackage tool\n\nimport _ \"github.com/go-hamadryad/hamadryad/cobra\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return d
@@ -54,6 +54,38 @@ func TestGenReportsFailures(t *testing.T) {
 	}
 	if err := generate(filepath.Join(t.TempDir(), "nope"), nil, nil); err == nil || strings.Contains(err.Error(), "zz_hamadryad") {
 		t.Fatalf("a missing dir must fail at the read: %v", err)
+	}
+}
+
+func TestGenImportsTheCobraThePackageUses(t *testing.T) {
+	for _, tc := range []struct{ name, imports, want, err string }{
+		{"hamadryad", `import _ "github.com/go-hamadryad/hamadryad/cobra"`, `"github.com/go-hamadryad/hamadryad/cobra/gen"`, ""},
+		{"upstream", `import _ "github.com/spf13/cobra"`, `"github.com/spf13/cobra/gen"`, ""},
+		{"both", "import _ \"github.com/go-hamadryad/hamadryad/cobra\"\nimport _ \"github.com/spf13/cobra\"", "", "imports both"},
+		{"neither", `import _ "fmt"`, "", "imports neither"},
+	} {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "main.go"), []byte("package tool\n\n"+tc.imports+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ran := false
+		old := runGo
+		runGo = func(string, *os.File, *os.File, ...string) error { ran = true; return nil }
+		err := generate(d, nil, nil)
+		runGo = old
+		b, rerr := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt_test.go"))
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) || ran {
+				t.Errorf("%s: err %v ran %v", tc.name, err, ran)
+			}
+			if rerr == nil {
+				t.Errorf("%s: a test file was written for a refused package", tc.name)
+			}
+			continue
+		}
+		if err != nil || !ran || rerr != nil || !strings.Contains(string(b), tc.want) {
+			t.Errorf("%s: %v ran %v %v\n%s", tc.name, err, ran, rerr, b)
+		}
 	}
 }
 

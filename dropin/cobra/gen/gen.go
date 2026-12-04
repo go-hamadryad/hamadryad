@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"go/format"
 	"os"
 	"path/filepath"
@@ -26,9 +27,43 @@ import (
 // TablesFile is the name of the generated tables file.
 const TablesFile = "zz_hamadryad_prebuilt.go"
 
-// CobraPath is the import path generated files use for cobra: the upstream
-// path, which hamadryad's shim module carries.
+// CobraPath is the upstream import path of cobra, which hamadryad's drop-in
+// module carries (the drop-in route).
 const CobraPath = "github.com/spf13/cobra"
+
+// HamadryadPath is hamadryad's own cobra import path (the default route).
+const HamadryadPath = "github.com/go-hamadryad/hamadryad/cobra"
+
+// CobraPathOf returns the cobra import path the package in dir builds
+// against: HamadryadPath or CobraPath, read from the non-test files the
+// package builds (go/build's view of dir). A package importing both, or
+// neither, is refused: generating for the wrong one would compile and register
+// the tables into a cobra the CLI does not use, where they are silently never
+// consulted.
+func CobraPathOf(dir string) (string, error) {
+	p, err := build.ImportDir(dir, 0)
+	if err != nil {
+		return "", fmt.Errorf("gen: reading the imports of %s: %w", dir, err)
+	}
+	var ham, up bool
+	for _, imp := range p.Imports {
+		switch imp {
+		case HamadryadPath:
+			ham = true
+		case CobraPath:
+			up = true
+		}
+	}
+	switch {
+	case ham && up:
+		return "", fmt.Errorf("gen: %s imports both %s and %s: tables can be generated for one cobra only", dir, HamadryadPath, CobraPath)
+	case ham:
+		return HamadryadPath, nil
+	case up:
+		return CobraPath, nil
+	}
+	return "", fmt.Errorf("gen: %s imports neither %s nor %s: it is not a CLI built on a hamadryad-supported cobra", dir, HamadryadPath, CobraPath)
+}
 
 // TestFile is the name of the generated test file.
 const TestFile = "zz_hamadryad_prebuilt_test.go"
@@ -161,7 +196,12 @@ func Check(t TB, dir string, newRoot func() *cobra.Command) {
 			t.Fatalf("%v", err)
 			return
 		}
-		src, err := Source(p, pkg, CobraPath)
+		path, err := CobraPathOf(dir)
+		if err != nil {
+			t.Fatalf("%v", err)
+			return
+		}
+		src, err := Source(p, pkg, path)
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
