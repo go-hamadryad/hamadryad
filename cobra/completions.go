@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1055,7 +1054,38 @@ const (
 	configEnvVarSuffixDescriptions = "COMPLETION_DESCRIPTIONS"
 )
 
-var configEnvVarPrefixSubstRegexp = regexp.MustCompile(`[^A-Z0-9_]`)
+// substNonEnvChars returns s with every rune outside [A-Z0-9_] replaced by
+// "_". It is what upstream's package-level regexp `[^A-Z0-9_]` with
+// ReplaceAllString(s, "_") computes, without linking package regexp (whose
+// initialisation and size every binary importing cobra would pay): a
+// multi-byte rune is replaced once, and each byte of an invalid UTF-8 sequence
+// is one U+FFFD rune and is replaced once, as regexp decodes it.
+func substNonEnvChars(s string) string {
+	clean := true
+	for i := 0; i < len(s); i++ {
+		if !isEnvByte(s[i]) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s { // an invalid byte yields RuneError, width 1
+		if r < 0x80 && isEnvByte(byte(r)) {
+			b.WriteByte(byte(r))
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
+func isEnvByte(c byte) bool {
+	return 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
+}
 
 // configEnvVar returns the name of the program-specific configuration environment
 // variable.  It has the format <PROGRAM>_<SUFFIX> where <PROGRAM> is the name of the
@@ -1063,8 +1093,7 @@ var configEnvVarPrefixSubstRegexp = regexp.MustCompile(`[^A-Z0-9_]`)
 func configEnvVar(name, suffix string) string {
 	// This format should not be changed: users will be using it explicitly.
 	v := strings.ToUpper(fmt.Sprintf("%s_%s", name, suffix))
-	v = configEnvVarPrefixSubstRegexp.ReplaceAllString(v, "_")
-	return v
+	return substNonEnvChars(v)
 }
 
 // getEnvConfig returns the value of the configuration environment variable

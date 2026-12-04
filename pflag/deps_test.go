@@ -24,6 +24,25 @@ func deps(t *testing.T, pkg string) map[string]bool {
 	return m
 }
 
+// TestNoRegexpInCobraDeps fails if package cobra or pflag gains the std regexp
+// package among its dependencies: upstream cobra compiles a package-level
+// regexp at start (some 28 µs and 258 KB for an empty root), which cobra's
+// configEnvVar avoids with a loop (substNonEnvChars, fuzzed against regexp).
+func TestNoRegexpInCobraDeps(t *testing.T) {
+	// The control: the check must be able to see the import when it is there.
+	if !deps(t, "regexp")["regexp"] {
+		t.Fatal("control: regexp must depend on itself, or this test sees nothing")
+	}
+	for _, pkg := range []string{
+		"github.com/go-hamadryad/hamadryad/pflag",
+		"github.com/go-hamadryad/hamadryad/cobra",
+	} {
+		if deps(t, pkg)["regexp"] {
+			t.Errorf("%s depends on the std regexp package", pkg)
+		}
+	}
+}
+
 // TestNoStdFlagInPflagOrCobraDeps fails if package pflag or package cobra
 // gains the std flag package among its dependencies, directly or through
 // another package. Every binary that imports it pays flag's initialisation
