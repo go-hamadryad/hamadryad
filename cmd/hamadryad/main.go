@@ -13,12 +13,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/go-hamadryad/hamadryad/cobra"
 	"github.com/go-hamadryad/hamadryad/cobra/gen"
@@ -27,8 +30,8 @@ import (
 var osExit = os.Exit
 
 // runGo runs `go args...` in dir, with its output on out.
-var runGo = func(dir string, out, errOut *os.File, args ...string) error {
-	c := exec.Command("go", args...)
+var runGo = func(ctx context.Context, dir string, out, errOut *os.File, args ...string) error {
+	c := exec.CommandContext(ctx, "go", args...)
 	c.Dir = dir
 	c.Stdout, c.Stderr = out, errOut
 	return c.Run()
@@ -71,6 +74,12 @@ func (s snapshot) restore() error {
 // schema that no longer exists, and would stop the update test from compiling.
 // If the update fails they are put back, and go.mod and go.sum are restored
 // (a failing build under -mod=mod edits them).
+//
+// Every snapshot is taken, and the restore armed, before any file is touched.
+// An interrupt (SIGINT, SIGTERM) kills the go test child and then restores
+// like any other failure. A lock file in the package directory refuses a
+// second gen on the same directory; if an earlier run was killed outright, its
+// leftover tables.previous is put back at the next start.
 func generate(dir string, out, errOut *os.File) (err error) {
 	pkg, err := gen.PackageOf(dir)
 	if err != nil {
@@ -78,22 +87,38 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	}
 	tables := filepath.Join(dir, gen.TablesFile)
 	aside := tables + asideSuffix
+	testFile := filepath.Join(dir, gen.TestFile)
+
+	unlock, err := lockDir(tables + lockSuffix)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, unlock()) }()
+
+	// A killed earlier run left the tables aside: they are the ones to keep.
+	if _, serr := os.Stat(tables); errors.Is(serr, os.ErrNotExist) {
+		if rerr := os.Rename(aside, tables); rerr == nil {
+			fmt.Fprintf(errOut, "hamadryad gen: recovered %s from %s, left by an interrupted run\n", gen.TablesFile, filepath.Base(aside))
+		} else if !errors.Is(rerr, os.ErrNotExist) {
+			return rerr
+		}
+	}
+
 	prev, err := take(tables)
 	if err != nil {
 		return err
 	}
 	moved := prev.exists && strings.HasPrefix(string(prev.data), generatedHeader)
-	if moved {
-		if err := os.Rename(tables, aside); err != nil {
-			return err
-		}
-	}
-	mod, err := gen.ModuleRoot(dir)
-	if err != nil {
-		mod = ""
-	}
 	var keep []snapshot
-	if mod != "" {
+	if moved { // never touch a tables file that is not gen's own
+		keep = append(keep, prev)
+	}
+	prevTest, err := take(testFile)
+	if err != nil {
+		return err
+	}
+	keep = append(keep, prevTest)
+	if mod, merr := gen.ModuleRoot(dir); merr == nil {
 		for _, n := range []string{"go.mod", "go.sum"} {
 			s, serr := take(filepath.Join(mod, n))
 			if serr != nil {
@@ -102,31 +127,75 @@ func generate(dir string, out, errOut *os.File) (err error) {
 			keep = append(keep, s)
 		}
 	}
+
+	ctx, stop := interruptContext()
+	defer stop()
 	defer func() {
 		if err == nil {
 			if moved {
-				os.Remove(aside)
+				err = os.Remove(aside)
 			}
 			return
 		}
-		if moved {
-			if _, serr := os.Stat(tables); serr == nil {
-				os.Remove(tables)
-			}
-			os.Rename(aside, tables)
-		}
 		for _, s := range keep {
-			s.restore()
+			err = errors.Join(err, s.restore())
+		}
+		if moved {
+			err = errors.Join(err, removeIfExists(aside))
 		}
 	}()
+
+	if moved {
+		if err := os.Rename(tables, aside); err != nil {
+			return err
+		}
+	}
 	path, err := gen.CobraPathOf(dir)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, gen.TestFile), gen.TestSource(pkg, path), 0o644); err != nil {
+	if err := os.WriteFile(testFile, gen.TestSource(pkg, path), 0o644); err != nil {
 		return err
 	}
-	return runGo(dir, out, errOut, "test", "-tags", "hamadryad", "-count=1", "-run", "^TestHamadryadPrebuilt$", ".", "-args", "-hamadryad.update")
+	err = runGo(ctx, dir, out, errOut, "test", "-tags", "hamadryad", "-count=1", "-run", "^TestHamadryadPrebuilt$", ".", "-args", "-hamadryad.update")
+	if cerr := ctx.Err(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("interrupted: %w", cerr))
+	}
+	return err
+}
+
+// lockSuffix names the lock file next to the tables.
+const lockSuffix = ".lock"
+
+// lockDir creates the lock file exclusively and returns its release. A second
+// gen on the same directory is refused rather than allowed to snapshot the
+// first one's half-done state.
+func lockDir(path string) (func() error, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("gen: another hamadryad gen is running in this directory (%s exists); if none is, remove it", filepath.Base(path))
+	}
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(f, "%d\n", os.Getpid())
+	if err := f.Close(); err != nil {
+		os.Remove(path)
+		return nil, err
+	}
+	return func() error { return removeIfExists(path) }, nil
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// interruptContext is cancelled by SIGINT or SIGTERM; a test replaces it.
+var interruptContext = func() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
 // RootCmd is the command line.
