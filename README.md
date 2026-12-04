@@ -219,7 +219,8 @@ test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module
   Neither `pflag` nor `cobra` imports the std `flag` package, because every binary
   that does pays its initialisation before `main`: 2 allocations (271 to 273 mallocs
   at hook-shaped start-up) and about 53 KB of binary, hooks included. A test
-  (`TestNoStdFlagInPflagOrCobraDeps`, `go list -deps`) fails if either gains it.
+  (`TestNoStdFlagInPflagDeps`, `TestNoStdFlagInCobraDeps`, `go list -deps`) fails if either gains it.
+  The same holds for `regexp` (`TestNoRegexpInPflagDeps`, `TestNoRegexpInCobraDeps`).
   `import "github.com/go-hamadryad/hamadryad/pflag/goflag"` gives `PFlagFromGoFlag`,
   `ParseSkippedFlags`, and `AddGoFlag`, `AddGoFlagSet`, `CopyToGoFlagSet`, which are
   functions taking the `*pflag.FlagSet` first, as a package cannot add methods to

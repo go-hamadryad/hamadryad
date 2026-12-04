@@ -7,7 +7,7 @@ import (
 
 // upstreamSubst is spf13/cobra v1.10.2's configEnvVar substitution, verbatim:
 // the oracle substNonEnvChars must equal for every input (regexp is allowed in
-// tests; the non-test dependency graph is guarded by TestNoRegexpInCobraDeps).
+// tests; the non-test dependency graph is guarded by TestNoRegexpInCobraDeps in deps_test.go).
 var upstreamSubst = regexp.MustCompile(`[^A-Z0-9_]`)
 
 func checkSubst(t *testing.T, s string) {
@@ -21,6 +21,11 @@ func TestSubstNonEnvCharsMatchesRegexp(t *testing.T) {
 	for _, s := range []string{
 		"", "A", "ABC_DEF_0123456789", "my-prog_COMPLETION_DESCRIPTIONS",
 		"a", "z", "@", "[", "`", "{", "/", ":", "-", " ", "\x00", "\x7f",
+		// The byte on each side of every range: '/' '0' '9' ':', '@' 'A' 'Z' '['.
+		"Z", "^", "A", "0", "9", "_",
+		// Runes whose low byte is in range (U+0141 -> 'A', U+0130 -> '0'): a
+		// byte truncation would keep them.
+		"Ł", "İ", "Ś", "ĀŁ",
 		"é", "日本語", "\U0001F600", "AéB", "�", "A�B",
 		"\xff", "\xc3", "\xc3\x28", "\xe2\x82", "\xf0\x9f\x98", "\xed\xa0\x80",
 		"\xc0\x80", "A\xffB\xfeC", "\xe2\x82\xe2\x82\xac",
@@ -51,6 +56,7 @@ func TestSubstNonEnvCharsAllocations(t *testing.T) {
 func FuzzSubstNonEnvChars(f *testing.F) {
 	for _, s := range []string{
 		"", "ABC_09", "my-prog", "é", "日本語", "\xff", "\xc3\x28", "\xe2\x82", "A�B",
+		"Z", "^", "@", "[", "/", ":", "`", "AZ09_", "@A", "Z[", "/0", "9:",
 	} {
 		f.Add(s)
 	}

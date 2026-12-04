@@ -1065,7 +1065,7 @@ const (
 func substNonEnvChars(s string) string {
 	clean := true
 	for i := 0; i < len(s); i++ {
-		if !isEnvByte(s[i]) {
+		if !isEnvByte(rune(s[i])) {
 			clean = false
 			break
 		}
@@ -1076,7 +1076,7 @@ func substNonEnvChars(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s { // an invalid byte yields RuneError, width 1
-		if r < 0x80 && isEnvByte(byte(r)) {
+		if isEnvByte(r) {
 			b.WriteByte(byte(r))
 		} else {
 			b.WriteByte('_')
@@ -1085,7 +1085,9 @@ func substNonEnvChars(s string) string {
 	return b.String()
 }
 
-func isEnvByte(c byte) bool {
+// isEnvByte reports whether c is in [A-Z0-9_]. It takes a rune so that a
+// multi-byte rune is never truncated to a byte that happens to be in range.
+func isEnvByte(c rune) bool {
 	return 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
 
