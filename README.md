@@ -180,8 +180,14 @@ go build -tags hamadryad ./...
 
 `gen` runs the CLI's own `RootCmd()`, renders the default help and usage of every
 command, and writes immutable tables to `zz_hamadryad_prebuilt.go` plus a generated
-test, `zz_hamadryad_prebuilt_test.go`. The CLI must be built against this module's
-`cobra` (a `go.mod` `replace` of `github.com/spf13/cobra`).
+test, `zz_hamadryad_prebuilt_test.go`. Both routes work, and `gen` follows the one the
+CLI uses: it imports `github.com/go-hamadryad/hamadryad/cobra` (the default route), or
+`github.com/spf13/cobra` replaced by `dropin/cobra` (the drop-in route). It reads the
+package's own imports, falling back to its transitive dependencies when `RootCmd`
+comes from a subpackage, and refuses a package that resolves to both or to neither,
+because tables registered into a cobra the CLI does not run on would never be used.
+A previous `zz_hamadryad_prebuilt.go` written by `gen` is set aside during the run and
+put back, with `go.mod` and `go.sum` untouched, if the run fails.
 
 - **Build tag.** Both generated files are `//go:build hamadryad`: without
   `-tags hamadryad`, or against upstream cobra, nothing changes.

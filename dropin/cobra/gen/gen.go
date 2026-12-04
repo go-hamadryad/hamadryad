@@ -16,6 +16,7 @@ import (
 	"go/build"
 	"go/format"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -40,19 +41,22 @@ const HamadryadPath = "github.com/go-hamadryad/hamadryad/cobra"
 // neither, is refused: generating for the wrong one would compile and register
 // the tables into a cobra the CLI does not use, where they are silently never
 // consulted.
+//
+// A package that imports neither directly (its RootCmd may come from a
+// subpackage) is judged by its transitive dependencies, as `go list -deps`
+// resolves them under the tag the generated test is built with.
 func CobraPathOf(dir string) (string, error) {
 	p, err := build.ImportDir(dir, 0)
 	if err != nil {
 		return "", fmt.Errorf("gen: reading the imports of %s: %w", dir, err)
 	}
-	var ham, up bool
-	for _, imp := range p.Imports {
-		switch imp {
-		case HamadryadPath:
-			ham = true
-		case CobraPath:
-			up = true
+	ham, up := cobraIn(p.Imports)
+	if !ham && !up {
+		deps, err := listDeps(dir)
+		if err != nil {
+			return "", fmt.Errorf("gen: listing the dependencies of %s: %w", dir, err)
 		}
+		ham, up = cobraIn(deps)
 	}
 	switch {
 	case ham && up:
@@ -117,6 +121,9 @@ func InputHash(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// ModuleRoot returns the nearest directory at or above dir that holds go.mod.
+func ModuleRoot(dir string) (string, error) { return moduleRoot(dir) }
+
 // moduleRoot returns the nearest directory at or above dir that holds go.mod.
 func moduleRoot(dir string) (string, error) {
 	d, err := absPath(dir)
@@ -133,6 +140,33 @@ func moduleRoot(dir string) (string, error) {
 		}
 		d = up
 	}
+}
+
+// cobraIn reports which of the two cobra paths appear in imports.
+func cobraIn(imports []string) (ham, up bool) {
+	for _, imp := range imports {
+		switch imp {
+		case HamadryadPath:
+			ham = true
+		case CobraPath:
+			up = true
+		}
+	}
+	return ham, up
+}
+
+// listDeps returns the import paths of the transitive dependencies of the
+// package in dir, built with the hamadryad tag (the tag of the generated
+// files). A replaceable seam: tests stub it.
+var listDeps = func(dir string) ([]string, error) {
+	c := exec.Command("go", "list", "-deps", "-tags", "hamadryad", "-f", "{{.ImportPath}}", ".")
+	c.Dir = dir
+	var out, errb bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errb
+	if err := c.Run(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return strings.Fields(out.String()), nil
 }
 
 // Source renders the tables file for a package named pkg whose CLI imports

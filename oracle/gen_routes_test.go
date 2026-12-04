@@ -53,6 +53,16 @@ func genTool(t *testing.T, root string) string {
 // directory, the command's output and its error.
 func genApp(t *testing.T, gomod, importPath, extra string) (string, string, error) {
 	t.Helper()
+	src := strings.Replace(genCLI, "%s", importPath, 1)
+	if extra != "" {
+		src = strings.Replace(src, "\tcobra ", "\t_ \""+extra+"\"\n\tcobra ", 1)
+	}
+	return genFiles(t, gomod, map[string]string{"main.go": src})
+}
+
+// genFiles is genApp with the module's files given by name.
+func genFiles(t *testing.T, gomod string, files map[string]string) (string, string, error) {
+	t.Helper()
 	root := repoRoot(t)
 	dir := t.TempDir()
 	sum, err := os.ReadFile("go.sum")
@@ -61,11 +71,9 @@ func genApp(t *testing.T, gomod, importPath, extra string) (string, string, erro
 	}
 	writeFile(t, filepath.Join(dir, "go.mod"), []byte(gomod))
 	writeFile(t, filepath.Join(dir, "go.sum"), sum)
-	src := strings.Replace(genCLI, "%s", importPath, 1)
-	if extra != "" {
-		src = strings.Replace(src, "\tcobra ", "\t_ \""+extra+"\"\n\tcobra ", 1)
+	for n, b := range files {
+		writeFile(t, filepath.Join(dir, n), []byte(b))
 	}
-	writeFile(t, filepath.Join(dir, "main.go"), []byte(src))
 	cmd := exec.Command(genTool(t, root), "gen", dir)
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOWORK=off", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
 	var b bytes.Buffer
@@ -106,20 +114,107 @@ func TestGenDropInRoute(t *testing.T) {
 }
 
 // A module that also requires upstream cobra (no replace): the CLI imports
-// hamadryad's cobra. Before the fix gen wrote tables importing spf13/cobra,
-// which compiled and registered into upstream, silently never used. The
-// tables must import hamadryad's cobra and the verification test must pass,
-// which it cannot if they registered elsewhere ("no tables registered").
-func TestGenDoesNotRegisterIntoUpstreamCobra(t *testing.T) {
+// hamadryad's cobra. Before the fix gen did not build here (upstream cobra has
+// no cobra/gen package); the tables must import hamadryad's cobra.
+func TestGenInAModuleThatAlsoRequiresUpstreamCobra(t *testing.T) {
 	gomod := upstreamMod() + "\nrequire " + hamadryad + " v0.5.2\n\nreplace " + hamadryad + " => " + repoRoot(t) + "\n"
 	dir, out, err := genApp(t, gomod, hamadryad+"/cobra", "")
 	if err != nil {
 		t.Fatalf("gen: %v\n%s", err, out)
 	}
 	if s := readTables(t, dir); strings.Contains(s, "spf13") {
-		t.Fatalf("tables register into upstream cobra:\n%s", s)
+		t.Fatalf("tables import upstream cobra:\n%s", s)
 	}
 	goCmd(t, dir, nil, "test", "-tags", "hamadryad", "-count=1", ".")
+}
+
+// The silent case: spf13/cobra is replaced by the drop-in (which carries
+// cobra/gen and RegisterPrebuilt, so tables importing it compile) while the CLI
+// imports hamadryad's own cobra. Tables written for spf13/cobra would register
+// into the drop-in copy, never into the cobra the CLI runs on. They must import
+// hamadryad's cobra, and the verification test, which fails with "no tables
+// registered" when they sit elsewhere, must pass.
+func TestGenDoesNotRegisterIntoTheDropInWhenTheCLIUsesHamadryad(t *testing.T) {
+	root := repoRoot(t)
+	gomod := dropinMod(root, "pflag") + "\nrequire " + hamadryad + " v0.5.2\n\nreplace " + hamadryad + " => " + root + "\n"
+	dir, out, err := genApp(t, gomod, hamadryad+"/cobra", "")
+	if err != nil {
+		t.Fatalf("gen: %v\n%s", err, out)
+	}
+	if s := readTables(t, dir); strings.Contains(s, "spf13") || !strings.Contains(s, `"`+hamadryad+`/cobra"`) {
+		t.Fatalf("tables register into the drop-in cobra:\n%s", s)
+	}
+	goCmd(t, dir, nil, "test", "-tags", "hamadryad", "-count=1", ".")
+}
+
+const genSubMain = `package main
+
+import (
+	"os"
+
+	"example.com/app/cli"
+)
+
+var RootCmd = cli.New
+
+func main() {
+	if err := RootCmd().Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+`
+
+// The CLI's RootCmd comes from a subpackage: main imports no cobra itself.
+func TestGenWhenOnlyASubpackageImportsCobra(t *testing.T) {
+	root := repoRoot(t)
+	for _, tc := range []struct{ name, gomod, path, other string }{
+		{"default route", hamadryadMod(root), hamadryad + "/cobra", "spf13"},
+		{"drop-in route", dropinMod(root, "pflag"), "github.com/spf13/cobra", "go-hamadryad/hamadryad/cobra"},
+	} {
+		cli := strings.Replace(genCLI, "package main", "package cli", 1)
+		cli = strings.Replace(cli, "RootCmd()", "New()", 1)
+		cli = strings.Replace(cli, "\t\"os\"\n\n", "", 1)
+		cli = strings.Replace(cli, "func main() {\n\tif err := RootCmd().Execute(); err != nil {\n\t\tos.Exit(1)\n\t}\n}\n", "", 1)
+		cli = strings.Replace(cli, "%s", tc.path, 1)
+		dir, out, err := genFiles(t, tc.gomod, map[string]string{"main.go": genSubMain, "cli/cli.go": cli})
+		if err != nil {
+			t.Fatalf("%s: gen: %v\n%s", tc.name, err, out)
+		}
+		if s := readTables(t, dir); !strings.Contains(s, `"`+tc.path+`"`) || strings.Contains(s, tc.other) {
+			t.Fatalf("%s: tables import the wrong cobra:\n%s", tc.name, s)
+		}
+		goCmd(t, dir, nil, "test", "-tags", "hamadryad", "-count=1", ".")
+	}
+}
+
+// Regenerating over tables left by the other route (or by an older schema)
+// replaces them, and a failing gen leaves go.mod as it was.
+func TestGenRegeneratesOverStaleTablesAndKeepsGoModOnFailure(t *testing.T) {
+	root := repoRoot(t)
+	gomod := hamadryadMod(root)
+	stale := "// Code generated by hamadryad gen; DO NOT EDIT.\n\n//go:build hamadryad\n\npackage main\n\nimport cobra \"github.com/spf13/cobra\"\n\nfunc init() { cobra.RegisterPrebuilt(nil) }\n"
+	src := strings.Replace(genCLI, "%s", hamadryad+"/cobra", 1)
+	dir, out, err := genFiles(t, gomod, map[string]string{"main.go": src, "zz_hamadryad_prebuilt.go": stale})
+	if err != nil {
+		t.Fatalf("gen over stale tables: %v\n%s", err, out)
+	}
+	if s := readTables(t, dir); strings.Contains(s, "spf13") {
+		t.Fatalf("stale tables survived:\n%s", s)
+	}
+	goCmd(t, dir, nil, "test", "-tags", "hamadryad", "-count=1", ".")
+
+	// A failure (a CLI that does not compile) restores go.mod and the tables.
+	broken := strings.Replace(src, "return root", "return nosuch", 1)
+	dir, out, err = genFiles(t, gomod, map[string]string{"main.go": broken, "zz_hamadryad_prebuilt.go": stale})
+	if err == nil {
+		t.Fatalf("a broken CLI generated:\n%s", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "go.mod")); string(b) != gomod {
+		t.Fatalf("go.mod left modified:\n%s", b)
+	}
+	if got := readTables(t, dir); got != stale {
+		t.Fatalf("stale tables not restored:\n%s", got)
+	}
 }
 
 func TestGenRefusesBothAndNeither(t *testing.T) {
@@ -135,7 +230,7 @@ func TestGenRefusesBothAndNeither(t *testing.T) {
 		}
 	}
 	// Neither: the CLI imports a cobra of another path.
-	dir, out, err = genApp(t, hamadryadMod(repoRoot(t)), "example.com/other/cobra", "")
+	dir, out, err = genApp(t, hamadryadMod(repoRoot(t)), "fmt", "")
 	if err == nil || !strings.Contains(out, "imports neither") {
 		t.Fatalf("neither: err %v\n%s", err, out)
 	}

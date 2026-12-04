@@ -44,7 +44,63 @@ func pkgDir(t *testing.T) string {
 	return d
 }
 
+// stubDeps replaces listDeps for the test.
+func stubDeps(t *testing.T, deps []string, err error) {
+	t.Helper()
+	old := listDeps
+	listDeps = func(string) ([]string, error) { return deps, err }
+	t.Cleanup(func() { listDeps = old })
+}
+
+func TestCobraPathOfFallsBackToTheDependencies(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n\nimport _ \"example.com/app/cli\"\n\nfunc main() {}\n"), 0o644)
+	for _, tc := range []struct {
+		name    string
+		deps    []string
+		err     error
+		want    string
+		errPart string
+	}{
+		{"hamadryad below", []string{"fmt", "example.com/app/cli", HamadryadPath}, nil, HamadryadPath, ""},
+		{"upstream below", []string{"example.com/app/cli", CobraPath}, nil, CobraPath, ""},
+		{"both below", []string{HamadryadPath, CobraPath}, nil, "", "imports both"},
+		{"neither below", []string{"fmt"}, nil, "", "imports neither"},
+		{"go list fails", nil, errors.New("boom"), "", "listing the dependencies"},
+	} {
+		stubDeps(t, tc.deps, tc.err)
+		got, err := CobraPathOf(d)
+		if tc.errPart != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.errPart) {
+				t.Errorf("%s: %q, %v", tc.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %q, %v", tc.name, got, err)
+		}
+	}
+	// Direct imports decide without asking go list.
+	stubDeps(t, nil, errors.New("must not be called"))
+	if got, err := CobraPathOf(pkgDir(t)); err != nil || got != HamadryadPath {
+		t.Errorf("direct: %q %v", got, err)
+	}
+}
+
+func TestListDepsRunsGoList(t *testing.T) {
+	d := pkgDir(t)
+	os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n\nimport _ \"fmt\"\n\nfunc main() {}\n"), 0o644)
+	deps, err := listDeps(d)
+	if err != nil || !strings.Contains(strings.Join(deps, " "), "fmt") {
+		t.Fatalf("%v %v", deps, err)
+	}
+	if _, err := listDeps(filepath.Join(d, "nope")); err == nil {
+		t.Fatal("a missing directory must fail")
+	}
+}
+
 func TestCobraPathOf(t *testing.T) {
+	stubDeps(t, nil, nil)
 	src := func(imports ...string) string {
 		s := "package main\n\n"
 		for _, i := range imports {
