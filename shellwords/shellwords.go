@@ -163,10 +163,7 @@ func nextSignificant(s string, j int) (c byte, off int, ok bool) {
 // refused although sh reads it literally there (conservative).
 func dollarOpens(s string, i int, quoted bool) (byte, bool) {
 	c, _, ok := nextSignificant(s, i+1)
-	if !ok {
-		return 0, false
-	}
-	return c, c == '\'' || c == '{' || c == '(' || (c == '"' && !quoted)
+	return c, ok && (c == '\'' || c == '{' || c == '(' || (c == '"' && !quoted))
 }
 
 // bare reports whether w can be written without quotes: it is not empty
