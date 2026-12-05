@@ -243,8 +243,18 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	// A lock left by a dead run is refused too, and left alone.
 	lock := filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")
 	os.WriteFile(lock, []byte("1\n"), 0o644)
-	if err := generate(d, nil, nil); err == nil || !strings.Contains(err.Error(), "remove it") || !exists(lock) {
-		t.Fatalf("%v", err)
+	calls = 0
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("gen went on past a refused lock and panicked: %v", r)
+			}
+		}()
+		err = generate(d, nil, nil)
+	}()
+	if err == nil || !strings.Contains(err.Error(), "remove it") || !exists(lock) || calls != 0 {
+		t.Fatalf("%v (go runs: %d)", err, calls)
 	}
 }
 
