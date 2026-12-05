@@ -32,6 +32,8 @@ var splitCases = []splitCase{
 	{"2.3 rule 8 hash after continuation", "a\\\n#b", []string{"a#b"}, true},
 	{"2.2.3 plain dollar stays literal", `"a$" "$ b" "$$"`, []string{"a$", "$ b", "$$"}, false}, // sh expands $$
 	{"2.2 plain dollar unquoted", `a$ $ $$`, []string{"a$", "$", "$$"}, false},
+	{"2.2 dollar at end of input", `a $`, []string{"a", "$"}, true},
+	{"2.2 dollar at end of double quote", `"$"`, []string{"$"}, true},
 	{"2.2.3 plain dollar before space", `"a$" "$ b"`, []string{"a$", "$ b"}, true},
 	{"2.2.1 escaped dollar before quote", `\$'a b'`, []string{"$a b"}, true},
 	{"2.2.3 escaped dollar brace", `"\${x} \$(y)"`, []string{"${x} $(y)"}, true},
@@ -75,7 +77,7 @@ var splitCases = []splitCase{
 
 func TestSplit(t *testing.T) {
 	for _, c := range splitCases {
-		got, err := Split(c.in)
+		got, err := safeSplit(t, c.name, c.in)
 		if err != nil {
 			t.Errorf("%s: Split(%q) error %v", c.name, c.in, err)
 			continue
@@ -160,10 +162,10 @@ func safeSplit(t *testing.T, name, in string) (words []string, err error) {
 }
 
 func TestMaxInput(t *testing.T) {
-	if _, err := Split(strings.Repeat("a", MaxInput)); err != nil {
+	if _, err := safeSplit(t, "max", strings.Repeat("a", MaxInput)); err != nil {
 		t.Errorf("MaxInput bytes: %v", err)
 	}
-	_, err := Split(strings.Repeat("a", MaxInput+1))
+	_, err := safeSplit(t, "max+1",strings.Repeat("a", MaxInput+1))
 	if !errors.Is(err, ErrTooLong) {
 		t.Errorf("MaxInput+1 bytes: err = %v, want ErrTooLong", err)
 	}
@@ -184,7 +186,7 @@ func TestLinear(t *testing.T) {
 		"one long quote": `"` + strings.Repeat("a", MaxInput-2) + `"`,
 	} {
 		start := time.Now()
-		if _, err := Split(in); err != nil {
+		if _, err := safeSplit(t, name, in); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if d := time.Since(start); d > 100*time.Millisecond {
