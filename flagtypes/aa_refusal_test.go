@@ -66,9 +66,9 @@ func TestRefusalsReturnErrors(t *testing.T) {
 // Form is nil until a form has accepted an argument.
 func TestUnionFormBeforeAnySet(t *testing.T) {
 	var p int
-	u := flagtypes.NewUnion(&p, 0, "0", []flagtypes.Form[int]{
+	u := flagtypes.NewUnion(&p, 0, []flagtypes.Form[int]{
 		{Name: "n", Parse: func(string) (int, error) { return 1, nil }},
-	}, "")
+	}, "", "0")
 	guarded(t, "Union.Form before Set", func() {
 		if f := u.Form(); f != nil {
 			t.Errorf("Form() = %v before any Set", f)

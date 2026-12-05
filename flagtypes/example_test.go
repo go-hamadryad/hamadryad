@@ -26,7 +26,7 @@ func ExampleEnum() {
 func ExampleUnion_size() {
 	var size Size
 	fl := pflag.NewFlagSet("diskimage", pflag.ContinueOnError)
-	u := flagtypes.NewUnion(&size, Size{Auto: true}, "auto", sizeForms, "")
+	u := flagtypes.NewUnion(&size, Size{Auto: true}, sizeForms, "", "auto")
 	fl.Var(u, "size", "image size")
 	fmt.Print(fl.FlagUsages())
 	fmt.Println(fl.Parse([]string{"--size=auto"}), size.Auto, u.Form().Name)
@@ -46,7 +46,7 @@ func ExampleUnion_size() {
 func ExampleUnion_part() {
 	var part PartRef
 	fl := pflag.NewFlagSet("diskimage", pflag.ContinueOnError)
-	u := flagtypes.NewUnion[PartRef](&part, PartIndex(0), "0", partForms, "")
+	u := flagtypes.NewUnion[PartRef](&part, PartIndex(0), partForms, "", "0")
 	fl.Var(u, "part", "partition")
 	for _, arg := range []string{
 		"2",                                    // an index

@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/go-hamadryad/hamadryad/flagtypes"
@@ -95,9 +96,14 @@ func TestSetAllocs(t *testing.T) {
 	tb := tableOf(20)
 	var v int
 	e := flagtypes.NewEnum(&v, 1, tb.ours, "", flagtypes.FoldCase)
-	arg := "NAMEA" + "a"
-	_ = arg
-	hit := tb.all[7]
+	// Mixed case, so that folding really runs on every call.
+	hit := strings.ToUpper(tb.all[7][:1]) + tb.all[7][1:]
+	if hit == tb.all[7] {
+		t.Fatalf("%q has no letter to upper-case", hit)
+	}
+	if err := e.Set(hit); err != nil || v != 8 {
+		t.Fatalf("Set(%q): %v", hit, err)
+	}
 	got := testing.AllocsPerRun(500, func() { _ = e.Set(hit) })
 	ef := enumflag.New(&v, "t", tb.ids, enumflag.EnumCaseInsensitive)
 	theirs := testing.AllocsPerRun(500, func() { _ = ef.Set(hit) })

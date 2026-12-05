@@ -16,7 +16,7 @@ var testUUIDBytes = PartUUID{0x0f, 0xc6, 0x3d, 0xaf, 0x84, 0x83, 0x47, 0x72, 0x8
 
 func newPart() (*PartRef, *flagtypes.Union[PartRef]) {
 	var p PartRef
-	return &p, flagtypes.NewUnion[PartRef](&p, PartIndex(0), "0", partForms, "")
+	return &p, flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "", "0")
 }
 
 func TestUnionSetTable(t *testing.T) {
@@ -74,8 +74,10 @@ func TestUnionRefusalDoesNotFallThrough(t *testing.T) {
 		{strings.Repeat("a", 37), "name", "name: a GPT name is 1 to 36 UTF-16 units"},
 		{"\U0001F600" + strings.Repeat("a", 35), "name", "name: a GPT name is 1 to 36 UTF-16 units"},
 		{"", "name", "name: a GPT name is 1 to 36 UTF-16 units"},
-		{"index:x", "index", "index: flagtypes: not this form"}, // a prefixed form that skips refuses
-		{"uuid:rootfs", "uuid", "uuid: flagtypes: not this form"},
+		{"index:x", "index", `index: invalid index value "x"`}, // a prefixed form that skips refuses
+		{"index:abc", "index", `index: invalid index value "abc"`},
+		{"uuid:rootfs", "uuid", `uuid: invalid uuid value "rootfs"`},
+		{"uuid:ESP", "uuid", `uuid: invalid uuid value "ESP"`},
 		{"index:" + big, "index", "index: index out of range"},
 	}
 	for _, c := range cases {
@@ -90,6 +92,9 @@ func TestUnionRefusalDoesNotFallThrough(t *testing.T) {
 		}
 		if err.Error() != c.msg {
 			t.Errorf("Set(%q) error %q, want %q", c.arg, err.Error(), c.msg)
+		}
+		if errors.Is(err, flagtypes.Skip) || strings.Contains(err.Error(), "not this form") {
+			t.Errorf("Set(%q): the Skip sentinel leaked: %v", c.arg, err)
 		}
 		var fe *flagtypes.FormError
 		if !errors.As(err, &fe) || fe.Form != c.form || fe.Arg != c.arg {
@@ -112,7 +117,7 @@ func TestUnionFormErrorUnwrapsToParseError(t *testing.T) {
 
 func TestUnionEverythingSkipped(t *testing.T) {
 	var s Size
-	u := flagtypes.NewUnion(&s, Size{Auto: true}, "auto", sizeForms, "")
+	u := flagtypes.NewUnion(&s, Size{Auto: true}, sizeForms, "", "auto")
 	err := u.Set("12k")
 	if err == nil || err.Error() != "must be one of auto, bytes" {
 		t.Fatalf("err = %v", err)
@@ -135,7 +140,7 @@ func TestUnionEverythingSkipped(t *testing.T) {
 
 func TestUnionDefaultState(t *testing.T) {
 	var s Size
-	u := flagtypes.NewUnion(&s, Size{Auto: true}, "auto", sizeForms, "")
+	u := flagtypes.NewUnion(&s, Size{Auto: true}, sizeForms, "", "auto")
 	if !s.Auto || u.String() != "auto" || u.Which() != -1 || u.Form() != nil {
 		t.Fatalf("default: %+v %q %d", s, u.String(), u.Which())
 	}
@@ -151,10 +156,10 @@ func TestUnionType(t *testing.T) {
 		t.Fatalf("Type = %q", u.Type())
 	}
 	var s Size
-	if got := flagtypes.NewUnion(&s, Size{}, "", sizeForms, "").Type(); got != "auto|bytes" {
+	if got := flagtypes.NewUnion(&s, Size{}, sizeForms, "", "").Type(); got != "auto|bytes" {
 		t.Fatalf("Type = %q", got)
 	}
-	if got := flagtypes.NewUnion(&s, Size{}, "", sizeForms, "size").Type(); got != "size" {
+	if got := flagtypes.NewUnion(&s, Size{}, sizeForms, "size", "").Type(); got != "size" {
 		t.Fatalf("Type = %q", got)
 	}
 }
@@ -165,7 +170,7 @@ func TestUnionNilPointerPanics(t *testing.T) {
 			t.Fatal("no panic")
 		}
 	}()
-	flagtypes.NewUnion[Size](nil, Size{}, "", sizeForms, "")
+	flagtypes.NewUnion[Size](nil, Size{}, sizeForms, "", "")
 }
 
 func TestUnionValidate(t *testing.T) {
@@ -191,7 +196,7 @@ func TestUnionValidate(t *testing.T) {
 	}
 	for _, c := range cases {
 		var v int
-		err := flagtypes.NewUnion(&v, 0, "", c.forms, "").Validate()
+		err := flagtypes.NewUnion(&v, 0, c.forms, "", "").Validate()
 		if c.want == "" {
 			if err != nil {
 				t.Errorf("%s: %v", c.name, err)
@@ -209,7 +214,7 @@ func TestUnionValidate(t *testing.T) {
 
 func TestUnionComplete(t *testing.T) {
 	var s Size
-	u := flagtypes.NewUnion(&s, Size{}, "auto", sizeForms, "")
+	u := flagtypes.NewUnion(&s, Size{}, sizeForms, "", "auto")
 	got, noSpace := u.Complete("")
 	if !reflect.DeepEqual(got, []string{"auto\tfit the content"}) || noSpace {
 		t.Fatalf("size: %q %v", got, noSpace)
@@ -230,7 +235,7 @@ func TestUnionComplete(t *testing.T) {
 	mixed := []flagtypes.Form[Size]{
 		{Name: "n", Prefix: "name:", Values: []string{"name"}, Parse: parseAuto},
 	}
-	m := flagtypes.NewUnion(&s, Size{}, "", mixed, "")
+	m := flagtypes.NewUnion(&s, Size{}, mixed, "", "")
 	if got, noSpace = m.Complete("na"); noSpace || !reflect.DeepEqual(got, []string{"name", "name:"}) {
 		t.Fatalf("mixed: %q %v", got, noSpace)
 	}
@@ -242,7 +247,7 @@ func TestUnionComplete(t *testing.T) {
 func TestUnionThroughPflag(t *testing.T) {
 	fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
 	var s Size
-	u := flagtypes.NewUnion(&s, Size{Auto: true}, "auto", sizeForms, "")
+	u := flagtypes.NewUnion(&s, Size{Auto: true}, sizeForms, "", "auto")
 	fs.Var(u, "size", "image size")
 	f := fs.Lookup("size")
 	if f.DefValue != "auto" {

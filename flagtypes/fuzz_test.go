@@ -89,7 +89,7 @@ func FuzzUnionSet(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, arg string) {
 		var p PartRef = PartIndex(7)
-		u := flagtypes.NewUnion(&p, p, "7", partForms, "")
+		u := flagtypes.NewUnion(&p, p, partForms, "", "7")
 		err := u.Set(arg)
 		if err != nil {
 			if p != PartIndex(7) || u.Which() != -1 || u.String() != "7" {
@@ -101,12 +101,12 @@ func FuzzUnionSet(f *testing.F) {
 			t.Fatalf("String %q != argument %q", u.String(), arg)
 		}
 		var q PartRef
-		u2 := flagtypes.NewUnion[PartRef](&q, PartIndex(0), "0", partForms, "")
+		u2 := flagtypes.NewUnion[PartRef](&q, PartIndex(0), partForms, "", "0")
 		if err := u2.Set(u.String()); err != nil || !reflect.DeepEqual(q, p) || u2.Which() != u.Which() {
 			t.Fatalf("round trip of %q: %v %v vs %v", arg, err, q, p)
 		}
 		var s Size
-		us := flagtypes.NewUnion(&s, Size{Auto: true}, "auto", sizeForms, "")
+		us := flagtypes.NewUnion(&s, Size{Auto: true}, sizeForms, "", "auto")
 		if err := us.Set(arg); err == nil && us.String() != arg {
 			t.Fatalf("size String %q != %q", us.String(), arg)
 		}
@@ -124,7 +124,7 @@ func FuzzComplete(f *testing.F) {
 		for _, c := range []flagtypes.Completer{
 			flagtypes.NewEnum(&v, FSExt4, filesystems, "", 0),
 			flagtypes.NewEnumSlice(&l, nil, filesystems, "", 0),
-			flagtypes.NewUnion[PartRef](&p, PartIndex(0), "0", partForms, ""),
+			flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "", "0"),
 		} {
 			c.Complete(arg)
 		}

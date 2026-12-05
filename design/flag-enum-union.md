@@ -257,7 +257,7 @@ const Skip SkipError = "flagtypes: not this form"
 
 type Union[T any] struct{ /* p *T; forms []Form[T]; typ, text string; which int */ }
 
-func NewUnion[T any](p *T, value T, valueText string, forms []Form[T], typ string) *Union[T]
+func NewUnion[T any](p *T, value T, forms []Form[T], typ string, valueText string) *Union[T]
 func (u *Union[T]) Set(arg string) error
 func (u *Union[T]) String() string    // valueText, then the last accepted arg as given
 func (u *Union[T]) Type() string      // typ, else form names joined by "|"
@@ -425,6 +425,21 @@ result.
    first Set replaces the default and keeps its duplicates; later Sets append
    only values not already present. enumflag has no option for the other
    behaviour, so there is no `Unique` mode (it is dropped from this design).
+
+### Review follow-ups (documented behaviours)
+
+- `NewUnion` takes the arguments in `NewEnum`'s order: `p, value, table, typ`,
+  then the one extra (`valueText`; `mode` for the enums).
+- When a prefix matches and its form returns `Skip`, `Set` refuses with a real
+  error, `invalid uuid value "ESP"`; the sentinel is never wrapped, so
+  `errors.Is(err, Skip)` is false.
+- `Completion[C, D]` keeps both type parameters explicit: they occur only in
+  the result, so Go cannot infer them, and the package must not import cobra.
+- `Which()` is an index into the forms table, in declaration order.
+- `Union.Complete` returns one `noSpace` for the whole candidate list, which
+  becomes one `NoSpace` directive: it is true only when every match is a prefix.
+- A union default whose text is `"0"` is hidden in help: that is pflag's
+  zero-value rule (`DefValue "0"` prints no `(default 0)`).
 
 ## Implemented
 

@@ -19,7 +19,11 @@ const (
 //	cmd.RegisterFlagCompletionFunc("filesystem",
 //	    flagtypes.Completion[*cobra.Command, cobra.ShellCompDirective](fsFlag))
 //
-// Both type parameters are explicit, Go cannot infer them from the argument.
+// Both type parameters are explicit: C and D occur only in the result, never in
+// the argument (a Completer is not parameterised by cobra's types), so Go has
+// nothing to infer them from; and the package must not import cobra to name them.
+// Union.Complete returns one noSpace for the whole candidate list, mapped to one
+// NoSpace directive.
 // The directive is NoFileComp, plus NoSpace when the Completer asks for it.
 // Candidates are computed when the shell asks, not at registration.
 func Completion[C any, D ~int](c Completer) func(C, []string, string) ([]string, D) {

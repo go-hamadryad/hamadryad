@@ -36,9 +36,9 @@ func newCobra(t *testing.T) (*cobra.Command, *FS, *[]FS, *Size, *PartRef) {
 	cmd.Flags().VarP(fsFlag, "filesystem", "t", "filesystem to create")
 	sliceFlag := flagtypes.NewEnumSlice(&fss, nil, filesystems, "fs", 0)
 	cmd.Flags().Var(sliceFlag, "fss", "filesystems")
-	sizeFlag := flagtypes.NewUnion(&size, Size{Auto: true}, "auto", sizeForms, "")
+	sizeFlag := flagtypes.NewUnion(&size, Size{Auto: true}, sizeForms, "", "auto")
 	cmd.Flags().Var(sizeFlag, "size", "image size")
-	partFlag := flagtypes.NewUnion[PartRef](&part, PartIndex(0), "0", partForms, "part")
+	partFlag := flagtypes.NewUnion[PartRef](&part, PartIndex(0), partForms, "part", "0")
 	cmd.Flags().Var(partFlag, "part", "partition")
 	type reg = func(string, flagtypes.Completer)
 	register := func(name string, c flagtypes.Completer) {
@@ -111,7 +111,7 @@ func TestCompletionDirectivesAreCobras(t *testing.T) {
 		t.Fatalf("cobra's constants moved: %d %d", cobra.ShellCompDirectiveNoSpace, cobra.ShellCompDirectiveNoFileComp)
 	}
 	_, d := flagtypes.Completion[*cobra.Command, cobra.ShellCompDirective](
-		flagtypes.NewUnion(new(Size), Size{}, "", sizeForms, ""))(nil, nil, "")
+		flagtypes.NewUnion(new(Size), Size{}, sizeForms, "", ""))(nil, nil, "")
 	if d != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("directive = %d", d)
 	}

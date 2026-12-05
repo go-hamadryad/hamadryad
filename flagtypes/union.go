@@ -1,6 +1,14 @@
 package flagtypes
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
+
+// errString is a constant-style error value that does not need fmt.
+type errString string
+
+func (e errString) Error() string { return string(e) }
 
 // SkipError is the type of Skip.
 type SkipError string
@@ -69,10 +77,14 @@ type Union[T any] struct {
 }
 
 // NewUnion returns a Union that stores into p, with *p = value as the default.
-// valueText is what String returns until a Set succeeds (the DefValue help
-// shows), e.g. "auto"; a union cannot print an arbitrary T. forms is kept, not
-// copied.
-func NewUnion[T any](p *T, value T, valueText string, forms []Form[T], typ string) *Union[T] {
+// The arguments follow NewEnum's order: p, value, table, typ, then the one
+// extra. valueText is what String returns until a Set succeeds (the DefValue
+// help shows), e.g. "auto"; a union cannot print an arbitrary T. forms is kept,
+// not copied.
+//
+// pflag hides a default whose text is "0" from the help (its zero-value rule),
+// so a union whose default is the index 0 shows no "(default 0)".
+func NewUnion[T any](p *T, value T, forms []Form[T], typ string, valueText string) *Union[T] {
 	if p == nil {
 		panic("flagtypes: NewUnion needs a non-nil pointer")
 	}
@@ -103,7 +115,13 @@ func (u *Union[T]) Set(arg string) error {
 		if f.Prefix == "" || !strings.HasPrefix(arg, f.Prefix) {
 			continue
 		}
-		v, err := f.Parse(arg[len(f.Prefix):])
+		rest := arg[len(f.Prefix):]
+		v, err := f.Parse(rest)
+		if err == Skip {
+			// The prefix selected this form and it declined: a real refusal,
+			// never the sentinel.
+			err = errString("invalid " + f.Name + " value " + strconv.Quote(rest))
+		}
 		if err != nil {
 			return &FormError{Form: f.Name, Arg: arg, Err: err, Allowed: u.names()}
 		}
@@ -139,8 +157,8 @@ func (u *Union[T]) Type() string {
 // Get returns the current value.
 func (u *Union[T]) Get() T { return *u.p }
 
-// Which returns the index in forms of the form that accepted the last
-// argument, -1 while the default stands.
+// Which returns the index, in declaration order, into the forms table of the
+// form that accepted the last argument, -1 while the default stands.
 func (u *Union[T]) Which() int { return u.which }
 
 // Form returns the form that accepted the last argument, nil while the default
@@ -184,6 +202,9 @@ func (u *Union[T]) Validate() error {
 // Complete returns each form's Values, then each Prefix, as `text` or
 // `text<TAB>Help`; the shell filters by prefix. noSpace is true when only
 // prefixes match toComplete (the user is expected to go on typing after them).
+// The flag applies to the whole candidate list: a single NoSpace directive is
+// returned for all of them, so in a mixed list, where a prefix and a value both
+// match, noSpace is false and a completed prefix gets a trailing space.
 func (u *Union[T]) Complete(toComplete string) (candidatesOut []string, noSpace bool) {
 	n := 0
 	for i := range u.forms {

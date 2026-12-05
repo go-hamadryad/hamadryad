@@ -3,6 +3,7 @@ package oracle
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,12 +39,12 @@ func TestUpstreamAndOursAgree(t *testing.T) {
 	up := pflag.NewFlagSet("t", pflag.ContinueOnError)
 	up.VarP(flagtypes.NewEnum(&uv, fsExt4, fsChoices, "", 0), "filesystem", "t", "filesystem")
 	up.Var(flagtypes.NewEnumSlice(&us, nil, fsChoices, "", flagtypes.FoldCase), "fss", "filesystems")
-	up.Var(flagtypes.NewUnion[ifacePart](&uPart, partIndex(0), "0", partForms, ""), "part", "partition")
+	up.Var(flagtypes.NewUnion[ifacePart](&uPart, partIndex(0), partForms, "", "0"), "part", "partition")
 	up.Lookup("filesystem").NoOptDefVal = "xfs"
 	ho := hpflag.NewFlagSet("t", hpflag.ContinueOnError)
 	ho.VarP(flagtypes.NewEnum(&hv, fsExt4, fsChoices, "", 0), "filesystem", "t", "filesystem")
 	ho.Var(flagtypes.NewEnumSlice(&hs, nil, fsChoices, "", flagtypes.FoldCase), "fss", "filesystems")
-	ho.Var(flagtypes.NewUnion[ifacePart](&hPart, partIndex(0), "0", partForms, ""), "part", "partition")
+	ho.Var(flagtypes.NewUnion[ifacePart](&hPart, partIndex(0), partForms, "", "0"), "part", "partition")
 	ho.Lookup("filesystem").NoOptDefVal = "xfs"
 
 	if u, h := up.FlagUsages(), ho.FlagUsages(); u != h {
@@ -53,6 +54,8 @@ func TestUpstreamAndOursAgree(t *testing.T) {
 		{"-t", "vfat"}, {"--filesystem"}, {"-t=fat32", "--fss=XFS,ext4", "--fss", "FAT32"},
 		{"--part=3"}, {"--part=name:3"}, {"--part=rootfs"}, {"--part=99999999999999999999"},
 		{"-t=btrfs"}, {"--fss=xfs,ntfs"}, {"--fss="},
+		// no NoOptDefVal on the value: "fat32" is a positional, not the value of -t
+		{"-t", "fat32", "pos"}, {"--part=uuid:ESP"}, {"--part=index:abc"},
 	} {
 		ue, he := up.Parse(args), ho.Parse(args)
 		if (ue == nil) != (he == nil) || (ue != nil && ue.Error() != he.Error()) {
@@ -65,7 +68,8 @@ func TestUpstreamAndOursAgree(t *testing.T) {
 				t.Errorf("%v: upstream's Unwrap does not reach the cause: %v", args, ue)
 			}
 		}
-		if uv != hv || len(us) != len(hs) || uPart != hPart {
+		if uv != hv || !slices.Equal(us, hs) || uPart != hPart ||
+			!slices.Equal(up.Args(), ho.Args()) {
 			t.Errorf("%v: values differ: %v %v / %v %v / %v %v", args, uv, hv, us, hs, uPart, hPart)
 		}
 	}
@@ -101,8 +105,8 @@ func TestCompleteThroughBothCobras(t *testing.T) {
 	he := flagtypes.NewEnum(&hv, fsExt4, fsChoices, "", 0)
 	uls := flagtypes.NewEnumSlice(&us, nil, fsChoices, "", 0)
 	hls := flagtypes.NewEnumSlice(&hs, nil, fsChoices, "", 0)
-	uu := flagtypes.NewUnion[ifacePart](&uPart, partIndex(0), "0", partForms, "")
-	hu := flagtypes.NewUnion[ifacePart](&hPart, partIndex(0), "0", partForms, "")
+	uu := flagtypes.NewUnion[ifacePart](&uPart, partIndex(0), partForms, "", "0")
+	hu := flagtypes.NewUnion[ifacePart](&hPart, partIndex(0), partForms, "", "0")
 	uc.Flags().Var(ue, "fs", "")
 	hc.Flags().Var(he, "fs", "")
 	uc.Flags().Var(uls, "fss", "")
