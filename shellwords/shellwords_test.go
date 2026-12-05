@@ -32,6 +32,10 @@ var splitCases = []splitCase{
 	{"2.3 rule 8 hash after continuation", "a\\\n#b", []string{"a#b"}, true},
 	{"2.2.3 plain dollar stays literal", `"a$" "$ b" "$$"`, []string{"a$", "$ b", "$$"}, false}, // sh expands $$
 	{"2.2 plain dollar unquoted", `a$ $ $$`, []string{"a$", "$", "$$"}, false},
+	{"2.2.1 continuation after dollar", "$\\\nx", []string{"$x"}, false}, // sh expands $x
+	{"2.2.1 continuation after dollar at end", "a $\\\n", []string{"a", "$"}, true},
+	{"2.2.3 continuation after dollar before close", "\"$\\\n\"", []string{"$"}, true},
+	{"2.2.3 dollar before close quote", `"a$"b`, []string{"a$b"}, true},
 	{"2.2 dollar at end of input", `a $`, []string{"a", "$"}, true},
 	{"2.2 dollar at end of double quote", `"$"`, []string{"$"}, true},
 	{"2.2.3 plain dollar before space", `"a$" "$ b"`, []string{"a$", "$ b"}, true},
@@ -118,6 +122,18 @@ func TestRefusals(t *testing.T) {
 		{"2.3 rule 5 dollar brace in double quotes", `"${x:-"a b"}"`, 1},
 		{"2.3 rule 5 dollar paren", `$(x)`, 0},
 		{"2.3 rule 5 dollar paren in double quotes", `"a$(x)"`, 2},
+		{"2.2.1 continuation: dollar paren in double quotes", "\"$\\\n(echo PWNED)\"", 1},
+		{"2.2.1 continuation: dollar brace unquoted", "a $\\\n{x} b", 2},
+		{"2.2.1 continuation: dollar brace in double quotes", "\"$\\\n{x:-\"a b\"}\"", 1},
+		{"2.2.1 continuation: dollar single quote", "$\\\n'a b'", 0},
+		{"2.2.1 continuation: two pairs unquoted", "$\\\n\\\n(", 0},
+		{"2.2.1 continuation: two pairs in double quotes", "\"$\\\n\\\n(x)\"", 1},
+		{"2.2.1 continuation: dollar double quote", "$\\\n\"a\"", 0},
+		{"2.2.4 dollar double quote", `$"a b"`, 0},
+		{"2.2.4 dollar double quote mid-word", `a$"x"`, 1},
+		{"2.2.1 continuation before hash", "a \\\n#x", 4},
+		{"2.2.1 continuation before operator", "a \\\n|", 4},
+		{"2.2.1 continuation after dollar before operator", "$\\\n|", 3},
 		{"2.3 rule 5 backquote", "a`b c`", 1},
 		{"2.3 rule 5 backquote in double quotes", "\"a`b`\"", 2},
 		{"migration: parentheses in a path", `ls /Program Files (x86)`, 18},
@@ -214,7 +230,7 @@ func TestJoin(t *testing.T) {
 		{nil, ""},
 		{[]string{""}, "''"},
 		{[]string{"a", ""}, "a ''"},
-		{[]string{"--verbose", "a=b", "/usr/bin/x-1.2_3@h%p+q:r,s"}, "--verbose a=b /usr/bin/x-1.2_3@h%p+q:r,s"},
+		{[]string{"--verbose", "a=b", "/usr/bin/x-1.2_3@h%p+q:r,s"}, "--verbose 'a=b' /usr/bin/x-1.2_3@h%p+q:r,s"},
 		{[]string{"a b"}, "'a b'"},
 		{[]string{"a'b"}, `'a'\''b'`},
 		{[]string{"'"}, `''\'''`},
@@ -301,13 +317,27 @@ func TestDifferentialSh(t *testing.T) {
 			check(c.in)
 		}
 	}
-	pieces := []string{"a", "b", "-x", "=", " ", " ", "\t", "'", "'", `"`, `"`, `\`, `\ `, `\"`, `\\`, `\'`, "'q r'", `"s t"`, `""`, `''`, "#", "é", "\xff", "\r"}
+	pieces := []string{"a", "b", "-x", "=", " ", " ", "\t", "'", "'", `"`, `"`, `\`, `\ `, `\"`, `\\`, `\'`, "'q r'", `"s t"`, `""`, `''`, "#", "é", "\xff", "\r", "$ ", `"$"`, "\\\n"}
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 500 {
 		var sb strings.Builder
 		for range 1 + rng.IntN(10) {
 			sb.WriteString(pieces[rng.IntN(len(pieces))])
 		}
-		check(sb.String())
+		in := sb.String()
+		check(in)
+		// Continuation mode: backslash-newline pairs inserted at random
+		// byte offsets (XCU 2.2.1: sh removes them before tokenising).
+		for range 1 + rng.IntN(3) {
+			k := rng.IntN(len(in) + 1)
+			in = in[:k] + "\\\n" + in[k:]
+		}
+		check(in)
+	}
+	// Refused inputs must stay refused with a continuation after the $.
+	for _, in := range []string{"\"$\\\n(echo PWNED)\"", "a $\\\n{x} b", "$\\\n'a b'", "$\\\n\\\n("} {
+		if _, err := Split(in); err == nil {
+			t.Errorf("Split(%q) accepted", in)
+		}
 	}
 }

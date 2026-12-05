@@ -37,7 +37,8 @@ takes, following POSIX.1-2024 XCU 2.2 (Quoting) and 2.3 (Token Recognition).
 in `sh`. It refuses, with a `*SyntaxError` carrying a byte offset, every
 construct that would make its word boundaries differ from `sh`'s: an unquoted
 `| & ; < > ( )`, a `#` that starts a word, an unquoted newline, `$'`, `${`,
-`$(` and backquotes (also inside double quotes), an unterminated quote, a
+`$(` and backquotes (also inside double quotes, and also when a
+backslash-newline sits after the `$`), an unquoted `$"`, an unterminated quote, a
 trailing backslash and a NUL byte. It is not a validator for a string you
 pass to `sh`. Input is bounded by `MaxInput` (1 MiB) and split in linear
 time; the words share one buffer (use `strings.Clone` to keep one). `Join` is

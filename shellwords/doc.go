@@ -15,21 +15,26 @@
 //
 // # What it is, and what it is not
 //
-// Split never expands. $NAME, globs and ~ come back literally, unlike sh,
-// and nothing is executed. Split is not a validator for a string that will
-// be handed to sh: it accepts $NAME, * and ~, which sh would expand.
+// Split never expands, and nothing is executed. An unquoted $NAME, *, ? and
+// [ are kept literally, whereas sh would expand them and could produce a
+// different number of words (none, or many). A caller who hands the string
+// to sh must not rely on Split: it is not a validator for sh.
 //
-// What Split does refuse is every construct that would make its WORD
-// BOUNDARIES differ from sh's, so that the word list is never silently
-// different from the one sh would read. Each is a *SyntaxError whose Offset
-// is the byte offset of the offending byte (the opening quote of an
-// unterminated quote, the trailing backslash):
+// What Split guarantees is only that the constructs it refuses, which would
+// CHANGE TOKENISATION itself in sh, never reach its output. Each is a
+// *SyntaxError whose Offset is the byte offset in the original input of the
+// offending byte (the opening quote of an unterminated quote, the trailing
+// backslash). Backslash-newline pairs are removed before any decision that
+// looks at a neighbouring byte, as sh does (2.2.1), so $ followed by
+// backslash-newline and then ( is refused like $(:
 //
 //   - an unquoted | & ; < > ( ) (2.3 rule 6);
 //   - an unquoted # at the start of a word, a comment in sh (2.3 rule 9);
 //   - an unquoted newline, which ends the command in sh (2.3);
 //   - $' (dollar-single-quotes, 2.2.4), ${ and $( (2.3 rule 5), and a
-//     backquote, unquoted or inside double quotes. An escaped \$ or
+//     backquote, unquoted or inside double quotes; an unquoted $" (locale
+//     quoting in bash). Inside double quotes $' is refused although sh
+//     reads it literally there: a conservative choice. An escaped \$ or
 //     backslash-backquote stays a literal, and so does everything inside
 //     single quotes. A $ followed by anything else stays literal;
 //   - an unterminated single or double quote, a trailing backslash, and a
