@@ -102,7 +102,7 @@ func TestRefusals(t *testing.T) {
 		{"NUL in double quotes", "\"a\x00\"", 2},
 	}
 	for _, c := range cases {
-		got, err := Split(c.in)
+		got, err := safeSplit(t, c.name, c.in)
 		var se *SyntaxError
 		if !errors.As(err, &se) {
 			t.Errorf("%s: Split(%q) = %q, %v; want *SyntaxError", c.name, c.in, got, err)
@@ -118,6 +118,19 @@ func TestRefusals(t *testing.T) {
 			t.Errorf("%s: empty message", c.name)
 		}
 	}
+}
+
+// safeSplit turns a panic into a test failure, so that a refusal removed
+// from Split fails an assertion instead of crashing the whole run.
+func safeSplit(t *testing.T, name, in string) (words []string, err error) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("%s: Split(%q) panicked: %v", name, in, r)
+			err = nil
+		}
+	}()
+	return Split(in)
 }
 
 func TestMaxInput(t *testing.T) {
