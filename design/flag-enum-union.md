@@ -1,4 +1,4 @@
-# Enum and union flag types (design, not implemented)
+# Enum and union flag types (design, implemented as package flagtypes)
 
 Request: session localhost-d8, 2026-12-05. First consumer: go-diskimages/diskimage
 `exec` (`--filesystem` as an enum, `--size auto|<bytes>`,
@@ -411,14 +411,37 @@ result.
 - Binary size of the two-flag program, flagtypes vs enumflag (which links
   upstream cobra).
 
-## Open questions for the user
+## Open questions (decided 2026-12-05)
 
-1. Package name and place: `flagtypes` at the repository root (not under
-   `pflag/`, which shimgen would copy into the drop-in). Another name?
-2. Union ambiguity: ordered first-match plus `Prefix` escape (`--part name:1`).
-   Do you also want a strict mode that refuses an argument two forms would
-   accept unless prefixed?
-3. Is a slice union needed now (several `--part` in one value), or later?
-4. Case folding: ASCII only (diverges from enumflag on e.g. U+212A). Acceptable?
-5. Slice default semantics: pflag's (duplicates kept) with `Unique` as the
-   enumflag-style option — or the reverse default?
+1. Package `flagtypes` at the repository root: yes.
+2. No strict-ambiguity mode. Forms are ordered; a form that recognises its
+   shape but finds it invalid refuses and never falls through; a `name:`
+   prefix forces a form.
+3. No slice union for now.
+4. FoldCase folds ASCII only. This diverges from enumflag on U+212A (KELVIN
+   SIGN) and U+0130; the differential test counts these as an EXPECTED
+   difference (`TestExpectedDifferenceKelvin`, `TestDifferentialScalar`).
+5. Slice duplicates copy enumflag v2.2.1 exactly (`value_slice.go:53-66`): the
+   first Set replaces the default and keeps its duplicates; later Sets append
+   only values not already present. enumflag has no option for the other
+   behaviour, so there is no `Unique` mode (it is dropped from this design).
+
+## Implemented
+
+Package `flagtypes`, tests in `flagtypes/`, and the oracle (differential tests
+against enumflag v2.2.1, upstream pflag v1.1.0, cobra v1.10.2, allocation
+counts) in the nested module `flagtypes/internal/oracle` instead of the
+`oracle/` path named above, so the root `go.mod` gains no dependency.
+
+Measured with `testing.AllocsPerRun`, `GOMAXPROCS=1 GOGC=off`, constructor +
+`Var` + completion registration, minus an empty command (exact counts):
+
+| choices | flagtypes enum / slice | enumflag enum (package map) / slice | enumflag enum (map at call site) |
+|---------|------------------------|-------------------------------------|----------------------------------|
+| 3       | 6 / 6                  | 13 / 14                             | 15                               |
+| 20      | 6 / 6                  | 33 / 34                             | 40                               |
+
+`Set` on a hit: 0 allocations (enumflag: 0). Allocations before `main`
+(minimum of 3 runs): base 145, flagtypes with a 20-choice table 145 (+0),
+upstream cobra 240, cobra + enumflag with a 20-entry package map 264. No wall
+time was taken on the development machine.

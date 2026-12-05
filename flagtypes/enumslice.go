@@ -33,12 +33,15 @@ func (s *EnumSlice[E]) fold() bool { return s.mode&FoldCase != 0 }
 // resolve turns a comma-separated argument into values, all or nothing. No
 // trimming and no CSV quoting: names never hold commas.
 func (s *EnumSlice[E]) resolve(arg string) ([]E, error) {
-	vals := make([]E, 0, strings.Count(arg, ",")+1)
+	commas := strings.Count(arg, ",")
+	vals := make([]E, 0, commas+1)
 	rest := arg
-	for {
-		el, more := rest, false
+	// A counted loop: the number of elements is fixed up front, so no
+	// condition decides when to stop.
+	for n := 0; n <= commas; n++ {
+		el := rest
 		if i := strings.IndexByte(rest, ','); i >= 0 {
-			el, more = rest[:i], true
+			el = rest[:i]
 			rest = rest[i+1:]
 		}
 		k := find(s.choices, el, s.fold())
@@ -46,10 +49,8 @@ func (s *EnumSlice[E]) resolve(arg string) ([]E, error) {
 			return nil, &ChoiceError{Arg: el, Allowed: allowed(s.choices), Element: true}
 		}
 		vals = append(vals, s.choices[k].Value)
-		if !more {
-			return vals, nil
-		}
 	}
+	return vals, nil
 }
 
 // merge appends the values of vals that *p does not hold yet.
@@ -187,19 +188,18 @@ func (s *EnumSlice[E]) Complete(toComplete string) (candidatesOut []string, noSp
 		if given == "" && prefix == "" {
 			return false
 		}
-		for rest := given; ; {
-			el, more := rest, false
+		rest := given
+		for n := strings.Count(given, ","); n >= 0; n-- {
+			el := rest
 			if i := strings.IndexByte(rest, ','); i >= 0 {
-				el, more = rest[:i], true
+				el = rest[:i]
 				rest = rest[i+1:]
 			}
 			if el == name {
 				return true
 			}
-			if !more {
-				return false
-			}
 		}
+		return false
 	}
 	return candidates(s.choices, prefix, skip), true
 }
