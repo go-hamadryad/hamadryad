@@ -185,9 +185,6 @@ func (s *EnumSlice[E]) Complete(toComplete string) (candidatesOut []string, noSp
 		given = toComplete[:i]
 	}
 	skip := func(name string) bool {
-		if given == "" && prefix == "" {
-			return false
-		}
 		rest := given
 		for n := strings.Count(given, ","); n >= 0; n-- {
 			el := rest

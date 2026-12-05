@@ -7,13 +7,13 @@ import (
 )
 
 // A refusal must be an error, never a crash: a guard that is deleted would
-// otherwise turn red only by a panic, which asserts nothing. noPanic turns a
+// otherwise turn red only by a crash, which asserts nothing. guarded turns a
 // crash into an assertion failure that names the call.
-func noPanic(t *testing.T, what string, f func()) {
+func guarded(t *testing.T, what string, f func()) {
 	t.Helper()
 	defer func() {
 		if r := recover(); r != nil {
-			t.Errorf("%s panicked: %v", what, r)
+			t.Errorf("%s did not return an error but crashed: %v", what, r)
 		}
 	}()
 	f()
@@ -24,12 +24,12 @@ var refusalChoices = []flagtypes.Choice[int]{
 	{Value: 2, Names: []string{"xfs", "x"}},
 }
 
-func TestRefusalsAreErrorsNotPanics(t *testing.T) {
+func TestRefusalsReturnErrors(t *testing.T) {
 	for _, fold := range []flagtypes.Mode{0, flagtypes.FoldCase} {
 		var v int
 		e := flagtypes.NewEnum(&v, 1, refusalChoices, "", fold)
 		for _, arg := range []string{"nope", "", "ex", "EX", "ext", "ext44", "EXT44", "xf", "xfss"} {
-			noPanic(t, "Enum.Set("+arg+")", func() {
+			guarded(t, "Enum.Set("+arg+")", func() {
 				if err := e.Set(arg); err == nil {
 					t.Errorf("fold=%d Enum.Set(%q) accepted", fold, arg)
 				}
@@ -41,17 +41,17 @@ func TestRefusalsAreErrorsNotPanics(t *testing.T) {
 		var s []int
 		sl := flagtypes.NewEnumSlice(&s, nil, refusalChoices, "", fold)
 		for _, arg := range []string{"nope", "", "xfs,nope", "ext4,", "ex", "ext44", "EXT44"} {
-			noPanic(t, "EnumSlice.Set("+arg+")", func() {
+			guarded(t, "EnumSlice.Set("+arg+")", func() {
 				if err := sl.Set(arg); err == nil {
 					t.Errorf("fold=%d EnumSlice.Set(%q) accepted", fold, arg)
 				}
 			})
-			noPanic(t, "EnumSlice.Append("+arg+")", func() {
+			guarded(t, "EnumSlice.Append("+arg+")", func() {
 				if err := sl.Append(arg); err == nil {
 					t.Errorf("fold=%d EnumSlice.Append(%q) accepted", fold, arg)
 				}
 			})
-			noPanic(t, "EnumSlice.Replace("+arg+")", func() {
+			guarded(t, "EnumSlice.Replace("+arg+")", func() {
 				if err := sl.Replace([]string{"xfs", arg}); err == nil {
 					t.Errorf("fold=%d EnumSlice.Replace(%q) accepted", fold, arg)
 				}
@@ -69,7 +69,7 @@ func TestUnionFormBeforeAnySet(t *testing.T) {
 	u := flagtypes.NewUnion(&p, 0, "0", []flagtypes.Form[int]{
 		{Name: "n", Parse: func(string) (int, error) { return 1, nil }},
 	}, "")
-	noPanic(t, "Union.Form before Set", func() {
+	guarded(t, "Union.Form before Set", func() {
 		if f := u.Form(); f != nil {
 			t.Errorf("Form() = %v before any Set", f)
 		}
