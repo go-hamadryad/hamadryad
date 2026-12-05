@@ -29,6 +29,13 @@ import (
 
 var osExit = os.Exit
 
+// File-system seams; tests replace them to drive the error paths.
+var (
+	osRename    = os.Rename
+	osWriteFile = os.WriteFile
+	osOpenFile  = os.OpenFile
+)
+
 // runGo runs `go args...` in dir, with its output on out.
 var runGo = func(ctx context.Context, dir string, out, errOut *os.File, args ...string) error {
 	c := exec.CommandContext(ctx, "go", args...)
@@ -66,7 +73,7 @@ func (s snapshot) restore() error {
 		}
 		return nil
 	}
-	return os.WriteFile(s.path, s.data, 0o644)
+	return osWriteFile(s.path, s.data, 0o644)
 }
 
 // generate writes the test and runs the update. The CLI's previous tables, if
@@ -97,7 +104,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 
 	// A killed earlier run left the tables aside: they are the ones to keep.
 	if _, serr := os.Stat(tables); errors.Is(serr, os.ErrNotExist) {
-		if rerr := os.Rename(aside, tables); rerr == nil {
+		if rerr := osRename(aside, tables); rerr == nil {
 			fmt.Fprintf(errOut, "hamadryad gen: recovered %s from %s, left by an interrupted run\n", gen.TablesFile, filepath.Base(aside))
 		} else if !errors.Is(rerr, os.ErrNotExist) {
 			return rerr
@@ -146,7 +153,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	}()
 
 	if moved {
-		if err := os.Rename(tables, aside); err != nil {
+		if err := osRename(tables, aside); err != nil {
 			return err
 		}
 	}
@@ -154,7 +161,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(testFile, gen.TestSource(pkg, path), 0o644); err != nil {
+	if err := osWriteFile(testFile, gen.TestSource(pkg, path), 0o644); err != nil {
 		return err
 	}
 	err = runGo(ctx, dir, out, errOut, "test", "-tags", "hamadryad", "-count=1", "-run", "^TestHamadryadPrebuilt$", ".", "-args", "-hamadryad.update")
@@ -171,7 +178,7 @@ const lockSuffix = ".lock"
 // gen on the same directory is refused rather than allowed to snapshot the
 // first one's half-done state.
 func lockDir(path string) (func() error, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	f, err := osOpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("gen: another hamadryad gen is running in this directory (%s exists); if none is, remove it", filepath.Base(path))
 	}

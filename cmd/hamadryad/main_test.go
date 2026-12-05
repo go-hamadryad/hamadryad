@@ -219,8 +219,14 @@ func TestGenRecoversTablesLeftAsideByAKilledRun(t *testing.T) {
 func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	d := staleDir(t)
 	var inner error
+	calls := 0
 	old := runGo
 	runGo = func(_ context.Context, dir string, _, _ *os.File, _ ...string) error {
+		calls++
+		if calls > 1 { // a guard defeated would recurse forever: fail fast instead
+			t.Error("gen ran its update twice in one directory")
+			return nil
+		}
 		inner = generate(dir, nil, nil) // a second gen while the first is running
 		return nil
 	}
@@ -290,11 +296,175 @@ func TestGenCannotWriteTheTestFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := false
+	writes := 0
+	oldW := osWriteFile
+	osWriteFile = func(p string, b []byte, m os.FileMode) error {
+		if strings.HasSuffix(p, "_test.go") {
+			writes++
+		}
+		return oldW(p, b, m)
+	}
+	defer func() { osWriteFile = oldW }()
 	old := runGo
 	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { ran = true; return nil }
 	defer func() { runGo = old }()
-	if err := generate(d, nil, nil); err == nil || ran {
+	if err := generate(d, nil, nil); err == nil || ran || !strings.Contains(err.Error(), "directory") {
 		t.Fatalf("err %v, ran %v", err, ran)
+	}
+	if writes != 0 {
+		t.Fatalf("the unreadable test file was written over (%d writes): the read error must stop gen", writes)
+	}
+}
+
+// failFS replaces the file-system seams for one test; restored at cleanup.
+func failFS(t *testing.T, rename func(a, b string) error, write func(p string, b []byte, m os.FileMode) error, open func(p string, f int, m os.FileMode) (*os.File, error)) {
+	t.Helper()
+	or, ow, oo := osRename, osWriteFile, osOpenFile
+	t.Cleanup(func() { osRename, osWriteFile, osOpenFile = or, ow, oo })
+	if rename != nil {
+		osRename = rename
+	}
+	if write != nil {
+		osWriteFile = write
+	}
+	if open != nil {
+		osOpenFile = open
+	}
+}
+
+func noGoRun(t *testing.T) *bool {
+	ran := new(bool)
+	old := runGo
+	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { *ran = true; return nil }
+	t.Cleanup(func() { runGo = old })
+	return ran
+}
+
+func assertUntouched(t *testing.T, d string) {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
+	m, _ := os.ReadFile(filepath.Join(d, "go.mod"))
+	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) ||
+		exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		t.Fatalf("directory not as found: tables %q go.mod %q", b, m)
+	}
+}
+
+func TestGenRecoveryRenameFailureIsReported(t *testing.T) {
+	d := dirWithMain(t)
+	os.WriteFile(filepath.Join(d, "go.mod"), []byte(genModText), 0o644)
+	boom := errors.New("rename-seam")
+	failFS(t, func(string, string) error { return boom }, nil, nil)
+	ran := noGoRun(t)
+	if err := generate(d, nil, nil); !errors.Is(err, boom) || *ran {
+		t.Fatalf("err %v ran %v", err, *ran)
+	}
+	if exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		t.Fatal("files left behind")
+	}
+}
+
+func TestGenSetAsideFailureIsReported(t *testing.T) {
+	d := staleDir(t)
+	boom := errors.New("aside-seam")
+	failFS(t, func(string, string) error { return boom }, nil, nil)
+	ran := noGoRun(t)
+	if err := generate(d, nil, nil); !errors.Is(err, boom) || *ran {
+		t.Fatalf("err %v ran %v", err, *ran)
+	}
+	assertUntouched(t, d)
+}
+
+func TestGenTestFileWriteFailureIsReportedAndRestores(t *testing.T) {
+	d := staleDir(t)
+	boom := errors.New("write-seam")
+	failFS(t, nil, func(p string, b []byte, m os.FileMode) error {
+		if strings.HasSuffix(p, "_test.go") {
+			return boom
+		}
+		return os.WriteFile(p, b, m)
+	}, nil)
+	ran := noGoRun(t)
+	if err := generate(d, nil, nil); !errors.Is(err, boom) || *ran {
+		t.Fatalf("err %v ran %v", err, *ran)
+	}
+	assertUntouched(t, d)
+}
+
+func TestGenUnreadableTablesTouchNothing(t *testing.T) {
+	d := dirWithMain(t)
+	os.WriteFile(filepath.Join(d, "go.mod"), []byte(genModText), 0o644)
+	tables := filepath.Join(d, "zz_hamadryad_prebuilt.go")
+	if err := os.Mkdir(tables, 0o755); err != nil { // a directory cannot be read as a file
+		t.Fatal(err)
+	}
+	ran := noGoRun(t)
+	err := generate(d, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "directory") || *ran {
+		t.Fatalf("err %v ran %v", err, *ran)
+	}
+	if fi, serr := os.Stat(tables); serr != nil || !fi.IsDir() || exists(tables+".lock") || exists(tables+".previous") || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		t.Fatalf("touched: %v", serr)
+	}
+}
+
+func TestSnapshotRestoreErrors(t *testing.T) {
+	d := t.TempDir()
+	// Absent at snapshot time: a leftover is removed, a missing file is fine.
+	f := filepath.Join(d, "f")
+	os.WriteFile(f, []byte("x"), 0o644)
+	if err := (snapshot{path: f}).restore(); err != nil || exists(f) {
+		t.Fatalf("leftover not removed: %v", err)
+	}
+	if err := (snapshot{path: f}).restore(); err != nil {
+		t.Fatalf("a missing file is not an error: %v", err)
+	}
+	// A non-empty directory cannot be removed: the error is returned.
+	sub := filepath.Join(d, "sub")
+	os.MkdirAll(filepath.Join(sub, "in"), 0o755)
+	if err := (snapshot{path: sub}).restore(); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("want the remove error: %v", err)
+	}
+}
+
+func TestRemoveIfExists(t *testing.T) {
+	d := t.TempDir()
+	if err := removeIfExists(filepath.Join(d, "none")); err != nil {
+		t.Fatalf("missing: %v", err)
+	}
+	sub := filepath.Join(d, "sub")
+	os.MkdirAll(filepath.Join(sub, "in"), 0o755)
+	if err := removeIfExists(sub); err == nil {
+		t.Fatal("a failed remove must be reported")
+	}
+	f := filepath.Join(d, "f")
+	os.WriteFile(f, nil, 0o644)
+	if err := removeIfExists(f); err != nil || exists(f) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestLockDirErrors(t *testing.T) {
+	// A directory that does not exist: the open error, not the "another run" one.
+	_, err := lockDir(filepath.Join(t.TempDir(), "nodir", "x.lock"))
+	if err == nil || !strings.Contains(err.Error(), "open") || strings.Contains(err.Error(), "another") {
+		t.Fatalf("%v", err)
+	}
+	// A file whose close fails: the error is returned and no lock is left.
+	p := filepath.Join(t.TempDir(), "x.lock")
+	failFS(t, nil, nil, func(path string, fl int, m os.FileMode) (*os.File, error) {
+		f, err := os.OpenFile(path, fl, m)
+		if err == nil {
+			f.Close() // the Close inside lockDir now fails
+		}
+		return f, err
+	})
+	unlock, err := lockDir(p)
+	if err == nil || unlock != nil || !strings.Contains(err.Error(), "close") {
+		t.Fatalf("err %v unlock %v", err, unlock != nil)
+	}
+	if exists(p) {
+		t.Fatal("a lock whose creation failed was left behind")
 	}
 }
 
