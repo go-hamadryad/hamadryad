@@ -28,6 +28,26 @@ against upstream so that nothing else changes.
 > third-party dependencies. The `doc` generators are in their own module,
 > `github.com/go-hamadryad/hamadryad/cobra/doc` (see "The doc generators" below).
 
+## `shellwords`: a POSIX word splitter for `SetArgs`
+
+`github.com/go-hamadryad/hamadryad/shellwords` turns a command line such as
+`--exclude "Library/Application Support"` into the words cobra's `SetArgs`
+takes, following POSIX.1-2024 XCU 2.2 (Quoting) and 2.3 (Token Recognition).
+It never expands anything (`$VAR`, `$(...)`, backticks, globs and `~` stay
+literal) and it refuses, with a `*SyntaxError` carrying a byte offset, whatever
+`sh` would read differently: an unquoted `| & ; < > ( )`, a `#` that starts a
+word, an unterminated quote, a trailing backslash and a NUL byte. Input is
+bounded by `MaxInput` (1 MiB) and split in linear time. `Join` is the inverse.
+
+```go
+words, err := shellwords.Split(`--exclude "Library/Application Support"`)
+// ["--exclude" "Library/Application Support"]
+cmd.SetArgs(words)
+```
+
+It adds no dependency to the main module; the comparison with `google/shlex`
+and `mvdan.cc/sh/v3/shell` is in its own module, `tools/bench/shellwords`.
+
 ## Drop-in modules (step 4 of [#28](https://github.com/go-hamadryad/hamadryad/issues/28))
 
 A program that imports `github.com/spf13/cobra`, `github.com/spf13/pflag` and
