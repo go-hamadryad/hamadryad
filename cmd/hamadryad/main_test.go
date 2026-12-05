@@ -227,6 +227,11 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 			t.Error("gen ran its update twice in one directory")
 			return nil
 		}
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("the second gen went on past the lock and panicked: %v", r)
+			}
+		}()
 		inner = generate(dir, nil, nil) // a second gen while the first is running
 		return nil
 	}
