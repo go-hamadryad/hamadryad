@@ -165,7 +165,7 @@ func TestMaxInput(t *testing.T) {
 	if _, err := safeSplit(t, "max", strings.Repeat("a", MaxInput)); err != nil {
 		t.Errorf("MaxInput bytes: %v", err)
 	}
-	_, err := safeSplit(t, "max+1",strings.Repeat("a", MaxInput+1))
+	_, err := safeSplit(t, "max+1", strings.Repeat("a", MaxInput+1))
 	if !errors.Is(err, ErrTooLong) {
 		t.Errorf("MaxInput+1 bytes: err = %v, want ErrTooLong", err)
 	}
