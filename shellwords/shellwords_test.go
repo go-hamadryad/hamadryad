@@ -24,8 +24,20 @@ type splitCase struct {
 
 var splitCases = []splitCase{
 	{"empty", ``, []string{}, true},
-	{"blank only", " \t\n ", []string{}, true},
-	{"2.3 separators", "a b\tc\nd", []string{"a", "b", "c", "d"}, false}, // sh ends the command at the newline
+	{"blank only", " \t ", []string{}, true},
+	{"2.3 separators", "a b\tc", []string{"a", "b", "c"}, true},
+	{"2.3 CR FF VT are literal bytes", "a\rb a\fb a\vb", []string{"a\rb", "a\fb", "a\vb"}, true},
+	{"2.3 rule 8 hash after empty quotes", `''#x`, []string{"#x"}, true},
+	{"2.3 rule 8 hash after double quotes", `"x"#`, []string{"x#"}, true},
+	{"2.3 rule 8 hash after continuation", "a\\\n#b", []string{"a#b"}, true},
+	{"2.2.3 plain dollar stays literal", `"a$" "$ b" "$$"`, []string{"a$", "$ b", "$$"}, false}, // sh expands $$
+	{"2.2 plain dollar unquoted", `a$ $ $$`, []string{"a$", "$", "$$"}, false},
+	{"2.2.3 plain dollar before space", `"a$" "$ b"`, []string{"a$", "$ b"}, true},
+	{"2.2.1 escaped dollar before quote", `\$'a b'`, []string{"$a b"}, true},
+	{"2.2.3 escaped dollar brace", `"\${x} \$(y)"`, []string{"${x} $(y)"}, true},
+	{"2.2.3 escaped backquote", "\"\\`x\\`\"", []string{"`x`"}, true},
+	{"2.2.2 expansion openers in single quotes", "'$'\"'\" '${' '$(' '`'", []string{"$'", "${", "$(", "`"}, true},
+	{"quoted path with parentheses", `ls '/Program Files (x86)'`, []string{"ls", "/Program Files (x86)"}, true},
 	{"2.3 runs of separators", "  a \t  b  ", []string{"a", "b"}, true},
 	{"2.2.2 single quotes literal", `'a b\c"d$e'`, []string{`a b\c"d$e`}, true},
 	{"2.2.2 empty single quotes", `''`, []string{""}, true},
@@ -51,10 +63,9 @@ var splitCases = []splitCase{
 	{"2.2.2 double quote inside single", `'say "hi"'`, []string{`say "hi"`}, true},
 	{"diskimage exclude", `--exclude "Library/Application Support"`, []string{"--exclude", "Library/Application Support"}, true},
 	{"no expansion var", `'$VAR' '${x}' '$(x)'`, []string{"$VAR", "${x}", "$(x)"}, true},
-	{"no expansion unquoted var", `$VAR ${x}`, []string{"$VAR", "${x}"}, false},
+	{"no expansion unquoted var", `$VAR $x`, []string{"$VAR", "$x"}, false},
 	{"no expansion glob", `*.go ?x [a]`, []string{"*.go", "?x", "[a]"}, false},
 	{"no expansion tilde", `~ ~/x`, []string{"~", "~/x"}, false},
-	{"no expansion backtick", "`x`", []string{"`x`"}, false},
 	{"2.3 hash inside a word", `a#b x#`, []string{"a#b", "x#"}, true},
 	{"2.3 hash quoted", `'#a' "#b" \#c`, []string{"#a", "#b", "#c"}, true},
 	{"operators quoted", `'|' "&" \; '<' ">" "(" \)`, []string{"|", "&", ";", "<", ">", "(", ")"}, true},
@@ -96,6 +107,21 @@ func TestRefusals(t *testing.T) {
 		{"2.2.3 double ends in backslash", `"a\`, 0},
 		{"2.2.3 escaped quote does not close", `"a\"`, 0},
 		{"2.2.1 trailing backslash", `ab \`, 3},
+		{"2.3 unquoted newline", "a\nrm x", 1},
+		{"2.3 unquoted newline after continuation", "a\\\n\nb", 3},
+		{"2.2.4 dollar-single-quote", `$'a\nb'`, 0},
+		{"2.2.4 dollar-single-quote mid-word", `a$'x'`, 1},
+		{"2.2.4 dollar-single-quote in double quotes", `"$'x'"`, 1},
+		{"2.3 rule 5 dollar brace", `${x}`, 0},
+		{"2.3 rule 5 dollar brace in double quotes", `"${x:-"a b"}"`, 1},
+		{"2.3 rule 5 dollar paren", `$(x)`, 0},
+		{"2.3 rule 5 dollar paren in double quotes", `"a$(x)"`, 2},
+		{"2.3 rule 5 backquote", "a`b c`", 1},
+		{"2.3 rule 5 backquote in double quotes", "\"a`b`\"", 2},
+		{"migration: parentheses in a path", `ls /Program Files (x86)`, 18},
+		{"migration: hash word", `cat #x`, 4},
+		{"2.3 rule 9 comment after quoted continuation", " \\\n#b", 3},
+		{"NUL alone in single quotes", "'\x00'", 1},
 		{"NUL unquoted", "a\x00", 1},
 		{"NUL after backslash", "\\\x00", 1},
 		{"NUL in single quotes", "'a\x00'", 2},
@@ -167,17 +193,46 @@ func TestLinear(t *testing.T) {
 	}
 }
 
+// safeJoin is safeSplit for Join.
+func safeJoin(t *testing.T, w []string) (s string) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("Join(%q) panicked: %v", w, r)
+		}
+	}()
+	return Join(w)
+}
+
+func TestJoin(t *testing.T) {
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{""}, "''"},
+		{[]string{"a", ""}, "a ''"},
+		{[]string{"--verbose", "a=b", "/usr/bin/x-1.2_3@h%p+q:r,s"}, "--verbose a=b /usr/bin/x-1.2_3@h%p+q:r,s"},
+		{[]string{"a b"}, "'a b'"},
+		{[]string{"a'b"}, `'a'\''b'`},
+		{[]string{"'"}, `''\'''`},
+		{[]string{"$x", "*", "~", "#", "|", "\n", "é", "a;b", "(", "`"}, "'$x' '*' '~' '#' '|' '\n' 'é' 'a;b' '(' '`'"},
+	} {
+		if got := safeJoin(t, c.in); got != c.want {
+			t.Errorf("Join(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestJoinSplit(t *testing.T) {
 	for _, w := range [][]string{
 		nil, {""}, {"a"}, {"it's"}, {"'"}, {"''"}, {"a b", "", "$x", "`y`", "\\", "\n", "*", "#", "|", "\xff"},
+		{"--verbose", "a=b", "$'x'", "${x}", "$(x)", "\"", "\r\f\v"},
 	} {
-		got, err := Split(Join(w))
+		got, err := safeSplit(t, "joinsplit", safeJoin(t, w))
 		if err != nil || !slices.Equal(got, w) {
 			t.Errorf("Split(Join(%q)) = %q, %v", w, got, err)
 		}
-	}
-	if got, want := Join([]string{"a'b"}), `'a'\''b'`; got != want {
-		t.Errorf("Join = %s, want %s", got, want)
 	}
 }
 
@@ -189,7 +244,7 @@ func FuzzSplit(f *testing.F) {
 	f.Add(`"a\`)
 	f.Add("'a")
 	f.Fuzz(func(t *testing.T, s string) {
-		words, err := Split(s)
+		words, err := safeSplit(t, "fuzz", s)
 		if err != nil {
 			var se *SyntaxError
 			if errors.As(err, &se) && (se.Offset < 0 || se.Offset >= len(s)) {
@@ -197,19 +252,11 @@ func FuzzSplit(f *testing.F) {
 			}
 			return
 		}
-		if !slices.Equal(roundTrip(t, words), words) {
-			t.Fatalf("round trip differs for %q", words)
+		again, err := safeSplit(t, "fuzz round trip", safeJoin(t, words))
+		if err != nil || !slices.Equal(again, words) {
+			t.Fatalf("round trip of %q gives %q, %v", words, again, err)
 		}
 	})
-}
-
-func roundTrip(t *testing.T, w []string) []string {
-	t.Helper()
-	got, err := Split(Join(w))
-	if err != nil {
-		t.Fatalf("Split(Join(%q)): %v", w, err)
-	}
-	return got
 }
 
 // TestDifferentialSh compares Split with /bin/sh on the table and on

@@ -40,11 +40,21 @@ func Split(s string) ([]string, error) {
 		switch c {
 		case 0:
 			return nil, &SyntaxError{i, "NUL byte"}
-		case ' ', '\t', '\n':
+		case ' ', '\t':
 			if inWord {
 				ends = append(ends, sb.Len())
 				inWord = false
 			}
+		case '\n': // XCU 2.3: an unquoted newline ends the command in sh
+			return nil, &SyntaxError{i, "unquoted newline (ends the command in sh)"}
+		case '`': // XCU 2.3 rule 5
+			return nil, &SyntaxError{i, "unquoted backquote (command substitution in sh)"}
+		case '$':
+			if dollarOpens(s, i) {
+				return nil, &SyntaxError{i, "unquoted " + s[i:i+2] + " (XCU 2.2.4, 2.3 rule 5)"}
+			}
+			sb.WriteByte(c)
+			inWord = true
 		case '|', '&', ';', '<', '>', '(', ')':
 			return nil, &SyntaxError{i, "unquoted operator " + strconv.QuoteRune(rune(c))}
 		case '#':
@@ -90,6 +100,12 @@ func Split(s string) ([]string, error) {
 				if d == 0 {
 					return nil, &SyntaxError{i, "NUL byte"}
 				}
+				if d == '`' {
+					return nil, &SyntaxError{i, "backquote in double quotes (command substitution in sh)"}
+				}
+				if d == '$' && dollarOpens(s, i) {
+					return nil, &SyntaxError{i, s[i:i+2] + " in double quotes (XCU 2.2.4, 2.3 rule 5)"}
+				}
 				if d == '\\' && i+1 < len(s) {
 					switch n := s[i+1]; n {
 					case '$', '`', '"', '\\':
@@ -123,9 +139,39 @@ func Split(s string) ([]string, error) {
 	return words, nil
 }
 
-// Join quotes each word with single quotes (an embedded single quote is
-// written close-quote, backslash-quote, open-quote) and joins them with a space, so that Split(Join(w)) equals w for
-// any w without a NUL byte.
+// dollarOpens reports whether the $ at s[i] opens a dollar-single-quote,
+// a parameter expansion with braces or a command substitution.
+func dollarOpens(s string, i int) bool {
+	if i+1 >= len(s) {
+		return false
+	}
+	c := s[i+1]
+	return c == '\'' || c == '{' || c == '('
+}
+
+// bare reports whether w can be written without quotes: it is not empty
+// and holds only characters of [A-Za-z0-9_@%+=:,./-].
+func bare(w string) bool {
+	if w == "" {
+		return false
+	}
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("_@%+=:,./-", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Join writes each word as sh would need it, and joins them with a space,
+// so that Split(Join(w)) equals w for any w without a NUL byte. A word of
+// [A-Za-z0-9_@%+=:,./-] stays bare; the empty word becomes two single
+// quotes; any other word is single-quoted, an embedded single quote being
+// written close-quote, backslash-quote, open-quote.
 func Join(words []string) string {
 	n := len(words)
 	for _, w := range words {
@@ -136,6 +182,10 @@ func Join(words []string) string {
 	for i, w := range words {
 		if i > 0 {
 			sb.WriteByte(' ')
+		}
+		if bare(w) {
+			sb.WriteString(w)
+			continue
 		}
 		sb.WriteByte('\'')
 		for {

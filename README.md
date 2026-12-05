@@ -33,11 +33,19 @@ against upstream so that nothing else changes.
 `github.com/go-hamadryad/hamadryad/shellwords` turns a command line such as
 `--exclude "Library/Application Support"` into the words cobra's `SetArgs`
 takes, following POSIX.1-2024 XCU 2.2 (Quoting) and 2.3 (Token Recognition).
-It never expands anything (`$VAR`, `$(...)`, backticks, globs and `~` stay
-literal) and it refuses, with a `*SyntaxError` carrying a byte offset, whatever
-`sh` would read differently: an unquoted `| & ; < > ( )`, a `#` that starts a
-word, an unterminated quote, a trailing backslash and a NUL byte. Input is
-bounded by `MaxInput` (1 MiB) and split in linear time. `Join` is the inverse.
+`Split` never expands, so `$NAME`, globs and `~` come back literally, unlike
+in `sh`. It refuses, with a `*SyntaxError` carrying a byte offset, every
+construct that would make its word boundaries differ from `sh`'s: an unquoted
+`| & ; < > ( )`, a `#` that starts a word, an unquoted newline, `$'`, `${`,
+`$(` and backquotes (also inside double quotes), an unterminated quote, a
+trailing backslash and a NUL byte. It is not a validator for a string you
+pass to `sh`. Input is bounded by `MaxInput` (1 MiB) and split in linear
+time; the words share one buffer (use `strings.Clone` to keep one). `Join` is
+the inverse and quotes only the words that need it.
+
+**Behaviour change for callers moving from `strings.Fields`:** unquoted
+`( ) & ; < > |`, a word-initial `#` and a newline are refused (quote them,
+for example `'/Program Files (x86)'`), and CR no longer separates words.
 
 ```go
 words, err := shellwords.Split(`--exclude "Library/Application Support"`)

@@ -23,6 +23,6 @@ func Example_join() {
 	words, _ := shellwords.Split(line)
 	fmt.Printf("%q\n", words)
 	// Output:
-	// 'echo' 'it'\''s here' ''
+	// echo 'it'\''s here' ''
 	// ["echo" "it's here" ""]
 }
