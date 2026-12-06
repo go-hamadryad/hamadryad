@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -11,7 +12,22 @@ import (
 // context kill the whole group: `go test` runs the compiled test binary as a
 // grandchild, which exec.CommandContext's default kill (the child only) leaves
 // running. Signalling the negative pid reaches every member (kill(2)).
+//
+// The kill is sent only while the child has not been waited on: once Wait has
+// reaped it, its pid may name an unrelated process or group. Signal 0 on the
+// os.Process answers os.ErrProcessDone from that point on.
 func ownGroup(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.Cancel = func() error {
+		if err := c.Process.Signal(syscall.Signal(0)); err != nil {
+			return os.ErrProcessDone
+		}
+		return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	}
 }
+
+// holdLock gives the child the lock file as its descriptor 3. The lock is on
+// the open file description, so it is held until the last process that has the
+// descriptor (the child and what it started, which keep it across exec) exits,
+// even if gen is killed first.
+func holdLock(c *exec.Cmd, f *os.File) { c.ExtraFiles = []*os.File{f} }

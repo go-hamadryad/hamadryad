@@ -187,7 +187,16 @@ package's own imports, falling back to its transitive dependencies when `RootCmd
 comes from a subpackage, and refuses a package that resolves to both or to neither,
 because tables registered into a cobra the CLI does not run on would never be used.
 A previous `zz_hamadryad_prebuilt.go` written by `gen` is set aside during the run and
-put back, with `go.mod` and `go.sum` untouched, if the run fails.
+put back, with `go.mod` and `go.sum` untouched, if the run fails. SIGINT, SIGTERM,
+SIGHUP and SIGQUIT kill the update's whole process tree and restore the directory.
+
+**Lock file.** `gen` takes an exclusive lock on `zz_hamadryad_prebuilt.go.genlock` in
+the package, so two runs cannot touch one directory. The file is 0 bytes and is left in
+place on purpose (deleting a lock file races): add it to `.gitignore`. It is not the
+`.lock` name used by earlier unreleased builds. On Unix the child (`go run`) inherits
+the lock, so it outlives a killed `gen` until the last process of the update exits;
+on Windows, Plan 9 and similar, only `gen` holds it; on Solaris, illumos and AIX it is
+an fcntl record lock, per process and not inherited.
 
 - **Build tag.** Both generated files are `//go:build hamadryad`: without
   `-tags hamadryad`, or against upstream cobra, nothing changes.
