@@ -18,11 +18,12 @@ func (e SkipError) Error() string { return string(e) }
 
 // Skip is what a Form's Parse returns when the argument is not of its form, so
 // the next form is tried. It is a constant of a string type implementing error
-// (errors.New would be a call run by package init). Set recognises it with
-// errors.Is, so a Parse that adds context, fmt.Errorf("%w", Skip), still means
-// "not my form" and its text never reaches the user; a Parse that wraps it with
-// %v or %s no longer carries the sentinel and refuses. Any other error refuses
-// the argument.
+// (errors.New would be a call run by package init). Only the bare value means
+// "not my form": Set compares with ==, so the union fails closed. A Parse that
+// wraps it with context, fmt.Errorf("braced GUID %s: %w", arg, Skip), has
+// recognised the argument and refuses it (`invalid value "arg"`, the sentinel
+// text never shown); it is never passed on to a looser form. Any other error
+// refuses the argument.
 const Skip SkipError = "flagtypes: not this form"
 
 // Form is one accepted shape of a Union.
@@ -86,11 +87,8 @@ type Union[T any] struct {
 // help shows), e.g. "auto"; a union cannot print an arbitrary T. forms is kept,
 // not copied.
 //
-// valueText and typ are adjacent strings, so a swap compiles. Validate catches
-// a swap whenever the table has no catch-all form: a non-empty valueText must
-// be accepted by some form, and a type name such as "size" is not. A table
-// whose last form takes any text accepts every valueText, so there a swap is
-// not detectable.
+// typ comes before valueText and both are strings, so a swap compiles and is
+// not detected: keep the order p, value, forms, typ, valueText.
 //
 // pflag hides a default whose text is "0" from the help (its zero-value rule),
 // so a union whose default is the index 0 shows no "(default 0)".
@@ -151,8 +149,11 @@ func (u *Union[T]) resolve(arg string) (int, T, error) {
 	}
 	for i := range u.forms {
 		v, err := u.forms[i].Parse(arg)
-		if errors.Is(err, Skip) {
+		if err == Skip { // bare only: a wrapped Skip is a refusal, see Skip
 			continue
+		}
+		if errors.Is(err, Skip) {
+			err = errString("invalid value " + strconv.Quote(arg)) // never leak the sentinel
 		}
 		if err != nil {
 			return -1, zero, &FormError{Form: u.forms[i].Name, Arg: arg, Err: err, Allowed: u.names()}
@@ -192,9 +193,9 @@ func (u *Union[T]) Form() *Form[T] {
 
 // Validate reports the first defect of the table: no form, a form with no Name
 // or no Parse, a repeated Name, a repeated Prefix, or a Prefix that starts with
-// an earlier one (it could never be reached), or a non-empty valueText that no
-// form accepts (what a typ/valueText swap looks like). It is not called by the
-// constructor; call it from one line of the consumer's tests.
+// an earlier one (it could never be reached). It runs no Parse and does not
+// look at valueText, which is display text and need not parse ("none"). It is
+// not called by the constructor; call it from one line of the consumer's tests.
 func (u *Union[T]) Validate() error {
 	if len(u.forms) == 0 {
 		return defect("no form")
@@ -215,13 +216,6 @@ func (u *Union[T]) Validate() error {
 			if f.Prefix != "" && g.Prefix != "" && strings.HasPrefix(f.Prefix, g.Prefix) {
 				return defect("prefix " + f.Prefix + " is unreachable behind " + g.Prefix)
 			}
-		}
-	}
-	// The initial text must read as one of the forms, as a Set of it would.
-	// u.text is still valueText only while no Set has succeeded.
-	if u.which < 0 && u.text != "" {
-		if _, _, err := u.resolve(u.text); err != nil {
-			return defect("default text " + strconv.Quote(u.text) + " is accepted by no form")
 		}
 	}
 	return nil

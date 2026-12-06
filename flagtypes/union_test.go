@@ -120,9 +120,8 @@ func TestUnionFormErrorUnwrapsToParseError(t *testing.T) {
 	}
 }
 
-// Skip is recognised with errors.Is: a bare Skip and a wrapped one both mean
-// "not my form" and neither leaks its text, whether the form is reached by the
-// ordered scan or by its prefix.
+// Only a bare Skip means "not my form". A wrapped one is a refusal that never
+// leaks the sentinel text and never reaches a catch-all form behind it.
 func TestUnionSkipBareAndWrapped(t *testing.T) {
 	wrapped := fmt.Errorf("while parsing: %w", flagtypes.Skip)
 	flattened := fmt.Errorf("while parsing: %v", flagtypes.Skip) // %v drops the sentinel
@@ -134,32 +133,36 @@ func TestUnionSkipBareAndWrapped(t *testing.T) {
 			return 0, err
 		}}
 	}
-	for _, c := range []struct {
-		name string
-		skip error
-	}{{"bare", flagtypes.Skip}, {"wrapped", wrapped}} {
-		var v int
-		u := flagtypes.NewUnion(&v, 0, []flagtypes.Form[int]{
-			form("a", "a:", c.skip, false), form("b", "", nil, true),
-		}, "", "")
-		if err := u.Set("x"); err != nil || u.Which() != 1 {
-			t.Errorf("%s: skip must fall through: %v %d", c.name, err, u.Which())
-		}
-		err := u.Set("a:x")
-		if err == nil || err.Error() != `a: invalid value "x"` || errors.Is(err, flagtypes.Skip) {
-			t.Errorf("%s: prefixed skip: %v", c.name, err)
-		}
-		only := flagtypes.NewUnion(&v, 0, []flagtypes.Form[int]{form("a", "", c.skip, false)}, "", "")
-		err = only.Set("x")
-		var fe *flagtypes.FormError
-		if !errors.As(err, &fe) || fe.Form != "" || err.Error() != "must be one of a" {
-			t.Errorf("%s: every form skipped: %v", c.name, err)
+	// Bare: falls through to the catch-all; prefixed, it is a refusal.
+	var v int
+	u := flagtypes.NewUnion(&v, 0, []flagtypes.Form[int]{
+		form("a", "a:", flagtypes.Skip, false), form("b", "", nil, true),
+	}, "", "")
+	if err := u.Set("x"); err != nil || u.Which() != 1 {
+		t.Errorf("bare skip must fall through: %v %d", err, u.Which())
+	}
+	if err := u.Set("a:x"); err == nil || err.Error() != `a: invalid value "x"` || errors.Is(err, flagtypes.Skip) {
+		t.Errorf("bare prefixed skip: %v", err)
+	}
+	only := flagtypes.NewUnion(&v, 0, []flagtypes.Form[int]{form("a", "", flagtypes.Skip, false)}, "", "")
+	var fe *flagtypes.FormError
+	if err := only.Set("x"); !errors.As(err, &fe) || fe.Form != "" || err.Error() != "must be one of a" {
+		t.Errorf("every form skipped: %v", err)
+	}
+	// Wrapped: a refusal, with a catch-all behind it that must NOT be reached,
+	// and without the sentinel text, by the scan and by the prefix.
+	w := flagtypes.NewUnion(&v, 7, []flagtypes.Form[int]{
+		form("a", "a:", wrapped, false), form("b", "", nil, true),
+	}, "", "")
+	for _, arg := range []string{"x", "a:x"} {
+		err := w.Set(arg)
+		if err == nil || err.Error() != `a: invalid value "x"` || errors.Is(err, flagtypes.Skip) || strings.Contains(err.Error(), string(flagtypes.Skip)) || w.Which() != -1 || v != 7 {
+			t.Errorf("wrapped Set(%q): %v (which %d, v %d)", arg, err, w.Which(), v)
 		}
 	}
 	// A wrapper that flattens the sentinel to text is an ordinary refusal.
-	var v int
-	u := flagtypes.NewUnion(&v, 0, []flagtypes.Form[int]{form("a", "", flattened, false)}, "", "")
-	if err := u.Set("x"); err == nil || errors.Is(err, flagtypes.Skip) || err.Error() != "a: "+flattened.Error() {
+	fl := flagtypes.NewUnion(&v, 0, []flagtypes.Form[int]{form("a", "", flattened, false)}, "", "")
+	if err := fl.Set("x"); err == nil || errors.Is(err, flagtypes.Skip) || err.Error() != "a: "+flattened.Error() {
 		t.Errorf("flattened: %v", err)
 	}
 }
@@ -274,35 +277,18 @@ func TestUnionSetAllocs(t *testing.T) {
 	}
 }
 
-// A swapped typ and valueText compiles; Validate refuses it.
-func TestUnionValidateDefaultText(t *testing.T) {
-	var p PartRef
-	var s Size
-	for _, c := range []struct {
-		name string
-		u    interface{ Validate() error }
-		want string
-	}{
-		{"part ok", flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "part", "0"), ""},
-		{"part prefixed ok", flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "part", "name:x"), ""},
-		{"size ok", flagtypes.NewUnion(&s, Size{Auto: true}, sizeForms, "", "auto"), ""},
-		{"no text", flagtypes.NewUnion(&s, Size{}, sizeForms, "size", ""), ""},
-		// A catch-all last form (a GPT name takes anything) accepts any text:
-		// the swap is invisible there, the documented limit of the check.
-		{"swapped, catch-all table", flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "0", "part"), ""},
-		{"swapped size", flagtypes.NewUnion(&s, Size{Auto: true}, sizeForms, "auto", "size"), `flagtypes: default text "size" is accepted by no form`},
-		{"refused by its form", flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "", "99999999999999999999"), `flagtypes: default text "99999999999999999999" is accepted by no form`},
-	} {
-		err := c.u.Validate()
-		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) {
-			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
-		}
+// Validate checks the table only: it runs no Parse and accepts a display-only
+// default text such as "none", which no form reads.
+func TestUnionValidateIgnoresDefaultText(t *testing.T) {
+	calls := 0
+	forms := []flagtypes.Form[int]{{Name: "n", Parse: func(string) (int, error) { calls++; return 0, nil }}}
+	var v int
+	u := flagtypes.NewUnion(&v, 0, forms, "int", "none")
+	if err := u.Validate(); err != nil || calls != 0 {
+		t.Fatalf("Validate: %v, %d Parse calls", err, calls)
 	}
-	// Validate leaves the value, Which and String alone.
-	u := flagtypes.NewUnion[PartRef](&p, PartIndex(0), partForms, "", "7")
-	_ = u.Validate()
-	if u.Which() != -1 || u.String() != "7" || p != PartIndex(0) {
-		t.Errorf("Validate stored: %d %q %#v", u.Which(), u.String(), p)
+	if u.Which() != -1 || u.String() != "none" {
+		t.Fatalf("Validate stored: %d %q", u.Which(), u.String())
 	}
 }
 
