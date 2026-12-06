@@ -38,9 +38,16 @@ var (
 
 // runGo runs `go args...` in dir, with its output on out.
 var runGo = func(ctx context.Context, dir string, out, errOut *os.File, args ...string) error {
-	c := exec.CommandContext(ctx, "go", args...)
+	return runCommand(ctx, "go", dir, out, errOut, args...)
+}
+
+// runCommand runs name in dir with its output on out. Cancelling ctx ends the
+// command and everything it started (see ownGroup), not the command alone.
+func runCommand(ctx context.Context, name, dir string, out, errOut *os.File, args ...string) error {
+	c := exec.CommandContext(ctx, name, args...)
 	c.Dir = dir
 	c.Stdout, c.Stderr = out, errOut
+	ownGroup(c)
 	return c.Run()
 }
 
@@ -174,23 +181,28 @@ func generate(dir string, out, errOut *os.File) (err error) {
 // lockSuffix names the lock file next to the tables.
 const lockSuffix = ".lock"
 
-// lockDir creates the lock file exclusively and returns its release. A second
-// gen on the same directory is refused rather than allowed to snapshot the
-// first one's half-done state.
+// errLocked is lockFile's answer when another holder has the lock.
+var errLocked = errors.New("locked")
+
+// lockDir takes a kernel lock on the lock file (flock on Unix, LockFileEx on
+// Windows; see lockFile) and returns its release. A second gen on the same
+// directory is refused rather than allowed to snapshot the first one's
+// half-done state. The file itself is never deleted: the kernel drops the lock
+// when its holder closes the file or dies, so a killed run leaves nothing to
+// clean up, and no unlink can hand two runs different files.
 func lockDir(path string) (func() error, error) {
-	f, err := osOpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("gen: another hamadryad gen is running in this directory (%s exists); if none is, remove it", filepath.Base(path))
-	}
+	f, err := osOpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(f, "%d\n", os.Getpid())
-	if err := f.Close(); err != nil {
-		os.Remove(path)
-		return nil, err
+	if err := lockFile(f); err != nil {
+		f.Close()
+		if errors.Is(err, errLocked) {
+			return nil, fmt.Errorf("gen: another hamadryad gen is running in this directory (%s is locked)", filepath.Base(path))
+		}
+		return nil, fmt.Errorf("gen: lock %s: %w", filepath.Base(path), err)
 	}
-	return func() error { return removeIfExists(path) }, nil
+	return f.Close, nil
 }
 
 func removeIfExists(path string) error {

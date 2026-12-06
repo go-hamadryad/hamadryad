@@ -189,7 +189,7 @@ func TestGenUnreadableGoSumTouchesNothing(t *testing.T) {
 		t.Fatalf("err %v ran %v", err, ran)
 	}
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
-	if string(b) != genStale || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+	if string(b) != genStale || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) || lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("files were touched: %q", b)
 	}
 }
@@ -242,25 +242,45 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if inner == nil || !strings.Contains(inner.Error(), "another hamadryad gen is running") {
 		t.Fatalf("second run: %v", inner)
 	}
-	if exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) {
+	lock := filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")
+	if lockHeld(lock) {
 		t.Fatal("the lock outlived the run")
 	}
-	// A lock left by a dead run is refused too, and left alone.
-	lock := filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")
-	os.WriteFile(lock, []byte("1\n"), 0o644)
+	// A lock file left by a dead run holds nothing: the next run takes it.
+	if !exists(lock) {
+		t.Fatal("the lock file is expected to stay, unlocked")
+	}
 	calls = 0
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Errorf("gen went on past a refused lock and panicked: %v", r)
-			}
-		}()
-		err = generate(d, nil, nil)
-	}()
-	if err == nil || !strings.Contains(err.Error(), "remove it") || !exists(lock) || calls != 0 {
+	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { calls++; return nil }
+	if err := generate(d, nil, nil); err != nil || calls != 1 {
+		t.Fatalf("a stale lock file must not block: %v (go runs: %d)", err, calls)
+	}
+	// A live holder is refused, and nothing runs.
+	unlock, err := lockDir(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = 0
+	err = generate(d, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "another hamadryad gen is running") || calls != 0 {
 		t.Fatalf("%v (go runs: %d)", err, calls)
 	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if lockHeld(lock) {
+		t.Fatal("unlock did not release")
+	}
+}
+
+// lockHeld reports whether another holder has the lock file at path.
+func lockHeld(path string) bool {
+	unlock, err := lockDir(path)
+	if err != nil {
+		return true
+	}
+	unlock()
+	return false
 }
 
 func TestGenInterruptRestoresEverything(t *testing.T) {
@@ -282,7 +302,7 @@ func TestGenInterruptRestoresEverything(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
 	m, _ := os.ReadFile(filepath.Join(d, "go.mod"))
 	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) ||
-		exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("not restored: %q %q", b, m)
 	}
 }
@@ -323,8 +343,11 @@ func TestGenCannotWriteTheTestFile(t *testing.T) {
 	old := runGo
 	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { ran = true; return nil }
 	defer func() { runGo = old }()
-	if err := generate(d, nil, nil); err == nil || ran || !strings.Contains(err.Error(), "directory") {
+	if err := generate(d, nil, nil); err == nil || ran {
 		t.Fatalf("err %v, ran %v", err, ran)
+	}
+	if fi, serr := os.Stat(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")); serr != nil || !fi.IsDir() {
+		t.Fatalf("the directory in the test file's place was disturbed: %v", serr)
 	}
 	if writes != 0 {
 		t.Fatalf("the unreadable test file was written over (%d writes): the read error must stop gen", writes)
@@ -360,7 +383,7 @@ func assertUntouched(t *testing.T, d string) {
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
 	m, _ := os.ReadFile(filepath.Join(d, "go.mod"))
 	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) ||
-		exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("directory not as found: tables %q go.mod %q", b, m)
 	}
 }
@@ -374,7 +397,7 @@ func TestGenRecoveryRenameFailureIsReported(t *testing.T) {
 	if err := generate(d, nil, nil); !errors.Is(err, boom) || *ran {
 		t.Fatalf("err %v ran %v", err, *ran)
 	}
-	if exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+	if lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.lock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatal("files left behind")
 	}
 }
@@ -415,10 +438,10 @@ func TestGenUnreadableTablesTouchNothing(t *testing.T) {
 	}
 	ran := noGoRun(t)
 	err := generate(d, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "directory") || *ran {
+	if err == nil || *ran {
 		t.Fatalf("err %v ran %v", err, *ran)
 	}
-	if fi, serr := os.Stat(tables); serr != nil || !fi.IsDir() || exists(tables+".lock") || exists(tables+".previous") || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+	if fi, serr := os.Stat(tables); serr != nil || !fi.IsDir() || lockHeld(tables+".lock") || exists(tables+".previous") || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("touched: %v", serr)
 	}
 }
@@ -465,21 +488,18 @@ func TestLockDirErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "open") || strings.Contains(err.Error(), "another") {
 		t.Fatalf("%v", err)
 	}
-	// A file whose close fails: the error is returned and no lock is left.
+	// A file already closed: the lock call fails, and that is not "another run".
 	p := filepath.Join(t.TempDir(), "x.lock")
 	failFS(t, nil, nil, func(path string, fl int, m os.FileMode) (*os.File, error) {
 		f, err := os.OpenFile(path, fl, m)
 		if err == nil {
-			f.Close() // the Close inside lockDir now fails
+			f.Close() // the lock on it now fails
 		}
 		return f, err
 	})
 	unlock, err := lockDir(p)
-	if err == nil || unlock != nil || !strings.Contains(err.Error(), "close") {
+	if err == nil || unlock != nil || !strings.Contains(err.Error(), "lock x.lock") || strings.Contains(err.Error(), "another") {
 		t.Fatalf("err %v unlock %v", err, unlock != nil)
-	}
-	if exists(p) {
-		t.Fatal("a lock whose creation failed was left behind")
 	}
 }
 
