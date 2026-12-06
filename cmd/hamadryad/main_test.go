@@ -240,7 +240,7 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if err := generate(d, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if inner == nil || !strings.Contains(inner.Error(), "another hamadryad gen is running") {
+	if inner == nil || !strings.Contains(inner.Error(), "another hamadryad gen, or a process it started, is running") {
 		t.Fatalf("second run: %v", inner)
 	}
 	lock := filepath.Join(d, "zz_hamadryad_prebuilt.go.genlock")
@@ -263,7 +263,7 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	}
 	calls = 0
 	err = generate(d, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "another hamadryad gen is running") || calls != 0 {
+	if err == nil || !strings.Contains(err.Error(), "another hamadryad gen, or a process it started, is running") || calls != 0 {
 		t.Fatalf("%v (go runs: %d)", err, calls)
 	}
 	if err := held.Release(); err != nil {

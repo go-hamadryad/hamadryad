@@ -82,6 +82,69 @@ func TestInterruptContextCatchesHangupAndQuit(t *testing.T) {
 	}
 }
 
+// TestHelperIgnoredHangup is the child of TestIgnoredHangupStaysIgnored: it
+// runs with SIGHUP ignored (as under nohup) and reports whether a hangup
+// cancelled its context.
+func TestHelperIgnoredHangup(t *testing.T) {
+	if os.Getenv("HAMADRYAD_HELPER") != "nohup" {
+		return
+	}
+	ctx, stop := interruptContext()
+	defer stop()
+	syscall.Kill(os.Getpid(), syscall.SIGHUP)
+	select {
+	case <-ctx.Done():
+		os.WriteFile(os.Getenv("HAMADRYAD_PIDFILE"), []byte("NOHUP-CANCELLED"), 0o644)
+	case <-time.After(500 * time.Millisecond):
+		os.WriteFile(os.Getenv("HAMADRYAD_PIDFILE"), []byte("ok"), 0o644)
+	}
+}
+
+// Under nohup SIGHUP is ignored at start-up; subscribing to it would un-ignore
+// it and a hangup would cancel the run.
+func TestIgnoredHangupStaysIgnored(t *testing.T) {
+	res := filepath.Join(t.TempDir(), "res")
+	c := exec.Command("sh", "-c", `trap "" HUP; exec "$0" -test.run='^TestHelperIgnoredHangup$'`, os.Args[0])
+	c.Env = append(os.Environ(), "HAMADRYAD_HELPER=nohup", "HAMADRYAD_PIDFILE="+res)
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if b, _ := os.ReadFile(res); string(b) != "ok" {
+		t.Fatalf("child reported %q", b)
+	}
+}
+
+// With no signal left to catch, nothing is subscribed: an empty Notify list
+// means ALL signals, which would un-ignore every one the user shielded. (On
+// Unix the Go runtime keeps only SIGHUP and SIGINT ignored, so this state is
+// reached for real on platforms whose list is shorter; the seam shows it.)
+func TestNothingSubscribedWhenNoSignalIsLeft(t *testing.T) {
+	old := notifyContext
+	defer func() { notifyContext = old }()
+	called := false
+	notifyContext = func(ctx context.Context, sigs ...os.Signal) (context.Context, context.CancelFunc) {
+		called = true
+		return context.WithCancel(ctx)
+	}
+	ctx, stop := contextFor(nil)
+	defer stop()
+	if called {
+		t.Fatal("signal.NotifyContext was called with no signal")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the context was born cancelled")
+	}
+	stop()
+	if ctx.Err() == nil {
+		t.Fatal("stop did not cancel the context")
+	}
+	if _, stop2 := contextFor([]os.Signal{os.Interrupt}); !called {
+		t.Fatal("a signal to catch was not subscribed")
+	} else {
+		stop2()
+	}
+}
+
 // End to end: a hangup during the update kills the child's whole tree and the
 // directory is restored, as for an interrupt.
 func TestGenHangupKillsTheTreeAndRestores(t *testing.T) {
@@ -191,6 +254,55 @@ func TestCancelAfterReapSendsNothing(t *testing.T) {
 	}
 	if err := c.Cancel(); !errors.Is(err, os.ErrProcessDone) {
 		t.Fatalf("Cancel after Wait = %v, want os.ErrProcessDone", err)
+	}
+}
+
+// A background process that keeps the output pipe open after the child exited
+// 0 yields ErrWaitDelay from os/exec; the update itself succeeded and must not
+// be reported as a failure (gen would revert good tables).
+func TestRunCommandSurvivorHoldingOutputIsSuccess(t *testing.T) {
+	old := pipeGrace
+	pipeGrace = 200 * time.Millisecond
+	defer func() { pipeGrace = old }()
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	errOut, err := os.CreateTemp(t.TempDir(), "err")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errOut.Close()
+	// The sleep inherits stdout and outlives the shell, which exits 0.
+	if err := runCommand(context.Background(), "sh", t.TempDir(), out, errOut, "-c", "sleep 30 & echo $! >&2; echo done"); err != nil {
+		t.Fatalf("a successful child was reported as failed: %v", err)
+	}
+	b, _ := os.ReadFile(errOut.Name())
+	text := string(b)
+	if pid, err := strconv.Atoi(strings.TrimSpace(strings.SplitN(text, "\n", 2)[0])); err == nil {
+		defer syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if !strings.Contains(text, "warning") {
+		t.Fatalf("no warning in %q", text)
+	}
+	if a, _ := os.ReadFile(out.Name()); string(a) != "done\n" {
+		t.Fatalf("out %q", a)
+	}
+}
+
+// A failing child stays a failure even when a survivor holds the pipe.
+func TestRunCommandSurvivorDoesNotMaskFailure(t *testing.T) {
+	old := pipeGrace
+	pipeGrace = 200 * time.Millisecond
+	defer func() { pipeGrace = old }()
+	out, err := os.CreateTemp(t.TempDir(), "out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if err := runCommand(context.Background(), "sh", t.TempDir(), out, nil, "-c", "sleep 30 & exit 3"); err == nil {
+		t.Fatal("exit 3 must fail")
 	}
 }
 

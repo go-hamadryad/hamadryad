@@ -61,12 +61,25 @@ func runCommand(ctx context.Context, name, dir string, out, errOut *os.File, arg
 	if f, ok := ctx.Value(holdKey{}).(*os.File); ok && f != nil {
 		holdLock(c, f)
 	}
-	return c.Run()
+	err := c.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// os/exec returns ErrWaitDelay only when the child itself exited with
+		// status 0 (an exit error or a cancellation takes precedence): a
+		// leftover background process kept the output pipe open. The update
+		// succeeded, and reverting it for that would throw good tables away.
+		w := io.Writer(os.Stderr)
+		if errOut != nil {
+			w = errOut
+		}
+		fmt.Fprintf(w, "gen: warning: %s succeeded, but a process it started still holds its output open\n", name)
+		return nil
+	}
+	return err
 }
 
 // pipeGrace bounds how long Wait lingers on the output pipes once the child
-// has exited.
-const pipeGrace = 2 * time.Second
+// has exited. A variable so a test can shorten it.
+var pipeGrace = 2 * time.Second
 
 // writerOnly hides the *os.File behind a plain io.Writer.
 type writerOnly struct{ w io.Writer }
@@ -236,7 +249,7 @@ func lockDir(path string) (*heldLock, error) {
 	if err := lockFile(f); err != nil {
 		f.Close()
 		if errors.Is(err, errLocked) {
-			return nil, fmt.Errorf("gen: another hamadryad gen is running in this directory (%s is locked)", filepath.Base(path))
+			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", filepath.Base(path))
 		}
 		return nil, fmt.Errorf("gen: lock %s: %w", filepath.Base(path), err)
 	}
@@ -258,7 +271,29 @@ func removeIfExists(path string) error {
 // hangup and quit no longer reach it: gen must catch them, kill the group and
 // restore, or the update would go on unattended and unlocked.
 var interruptContext = func() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), stopSignals...)
+	// A signal ignored at start-up (nohup ignores SIGHUP) stays ignored: os/signal
+	// would otherwise un-ignore it on subscription and a run the user shielded
+	// from hangups would be cancelled by one.
+	var sigs []os.Signal
+	for _, s := range stopSignals {
+		if !signal.Ignored(s) {
+			sigs = append(sigs, s)
+		}
+	}
+	return contextFor(sigs)
+}
+
+// notifyContext is os/signal's; a test replaces it to see what is subscribed.
+var notifyContext = signal.NotifyContext
+
+// contextFor is cancelled by any of sigs. With none it subscribes to nothing:
+// Notify with no signal would subscribe to all of them, and un-ignore the ones
+// the user shielded.
+func contextFor(sigs []os.Signal) (context.Context, context.CancelFunc) {
+	if len(sigs) == 0 {
+		return context.WithCancel(context.Background())
+	}
+	return notifyContext(context.Background(), sigs...)
 }
 
 // RootCmd is the command line.

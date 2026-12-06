@@ -198,6 +198,14 @@ the lock, so it outlives a killed `gen` until the last process of the update exi
 on Windows, Plan 9 and similar, only `gen` holds it; on Solaris, illumos and AIX it is
 an fcntl record lock, per process and not inherited.
 
+Because the child inherits the lock, a helper process that your own test leaves running
+(a daemon started in `TestMain`, a stray `sleep`) keeps the directory locked after `gen`
+has exited, and the next run is refused with "another hamadryad gen, or a process it
+started, is running". `lsof` or `fuser` on the `.genlock` file names the holder; the lock
+frees when it exits. A signal that was ignored when `gen` started (`nohup` ignores
+SIGHUP) stays ignored. If the update succeeds but a leftover background process keeps
+its output open, `gen` prints a warning and keeps the new tables.
+
 - **Build tag.** Both generated files are `//go:build hamadryad`: without
   `-tags hamadryad`, or against upstream cobra, nothing changes.
 - **Staleness.** Each command's signature (a 64-bit hash of everything the default

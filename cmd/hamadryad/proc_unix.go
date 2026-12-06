@@ -15,7 +15,12 @@ import (
 //
 // The kill is sent only while the child has not been waited on: once Wait has
 // reaped it, its pid may name an unrelated process or group. Signal 0 on the
-// os.Process answers os.ErrProcessDone from that point on.
+// os.Process answers os.ErrProcessDone from that point on. That state is kept
+// by os.Process under its own lock, so unlike a read of c.ProcessState (which
+// Wait writes while os/exec runs Cancel on another goroutine) the check is
+// race-free. A window remains between it and kill(2): the pid is still
+// reserved as a process group id while any member of the group lives, so only
+// a child that reaped itself alone, with no descendants, can leave it reusable.
 func ownGroup(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error {
