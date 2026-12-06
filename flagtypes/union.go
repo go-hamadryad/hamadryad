@@ -1,6 +1,7 @@
 package flagtypes
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -17,8 +18,11 @@ func (e SkipError) Error() string { return string(e) }
 
 // Skip is what a Form's Parse returns when the argument is not of its form, so
 // the next form is tried. It is a constant of a string type implementing error
-// (errors.New would be a call run by package init); compare with ==. Any other
-// error refuses the argument.
+// (errors.New would be a call run by package init). Set recognises it with
+// errors.Is, so a Parse that adds context, fmt.Errorf("%w", Skip), still means
+// "not my form" and its text never reaches the user; a Parse that wraps it with
+// %v or %s no longer carries the sentinel and refuses. Any other error refuses
+// the argument.
 const Skip SkipError = "flagtypes: not this form"
 
 // Form is one accepted shape of a Union.
@@ -82,6 +86,12 @@ type Union[T any] struct {
 // help shows), e.g. "auto"; a union cannot print an arbitrary T. forms is kept,
 // not copied.
 //
+// valueText and typ are adjacent strings, so a swap compiles. Validate catches
+// a swap whenever the table has no catch-all form: a non-empty valueText must
+// be accepted by some form, and a type name such as "size" is not. A table
+// whose last form takes any text accepts every valueText, so there a swap is
+// not detectable.
+//
 // pflag hides a default whose text is "0" from the help (its zero-value rule),
 // so a union whose default is the index 0 shows no "(default 0)".
 func NewUnion[T any](p *T, value T, forms []Form[T], typ string, valueText string) *Union[T] {
@@ -110,6 +120,18 @@ func (u *Union[T]) accept(i int, v T, arg string) {
 // otherwise the forms are tried in order. A refused argument leaves the value,
 // Which and String untouched.
 func (u *Union[T]) Set(arg string) error {
+	i, v, err := u.resolve(arg)
+	if err != nil {
+		return err
+	}
+	u.accept(i, v, arg)
+	return nil
+}
+
+// resolve is Set without the store: the index of the form that accepts arg and
+// its value, or the refusal.
+func (u *Union[T]) resolve(arg string) (int, T, error) {
+	var zero T
 	for i := range u.forms {
 		f := &u.forms[i]
 		if f.Prefix == "" || !strings.HasPrefix(arg, f.Prefix) {
@@ -117,29 +139,27 @@ func (u *Union[T]) Set(arg string) error {
 		}
 		rest := arg[len(f.Prefix):]
 		v, err := f.Parse(rest)
-		if err == Skip {
+		if errors.Is(err, Skip) {
 			// The prefix selected this form and it declined: a real refusal,
-			// never the sentinel.
-			err = errString("invalid " + f.Name + " value " + strconv.Quote(rest))
+			// never the sentinel. FormError.Error names the form once.
+			err = errString("invalid value " + strconv.Quote(rest))
 		}
 		if err != nil {
-			return &FormError{Form: f.Name, Arg: arg, Err: err, Allowed: u.names()}
+			return -1, zero, &FormError{Form: f.Name, Arg: arg, Err: err, Allowed: u.names()}
 		}
-		u.accept(i, v, arg)
-		return nil
+		return i, v, nil
 	}
 	for i := range u.forms {
 		v, err := u.forms[i].Parse(arg)
-		if err == Skip {
+		if errors.Is(err, Skip) {
 			continue
 		}
 		if err != nil {
-			return &FormError{Form: u.forms[i].Name, Arg: arg, Err: err, Allowed: u.names()}
+			return -1, zero, &FormError{Form: u.forms[i].Name, Arg: arg, Err: err, Allowed: u.names()}
 		}
-		u.accept(i, v, arg)
-		return nil
+		return i, v, nil
 	}
-	return &FormError{Arg: arg, Allowed: u.names()}
+	return -1, zero, &FormError{Arg: arg, Allowed: u.names()}
 }
 
 // String returns valueText until a Set succeeds, then the accepted argument as
@@ -172,7 +192,8 @@ func (u *Union[T]) Form() *Form[T] {
 
 // Validate reports the first defect of the table: no form, a form with no Name
 // or no Parse, a repeated Name, a repeated Prefix, or a Prefix that starts with
-// an earlier one (it could never be reached). It is not called by the
+// an earlier one (it could never be reached), or a non-empty valueText that no
+// form accepts (what a typ/valueText swap looks like). It is not called by the
 // constructor; call it from one line of the consumer's tests.
 func (u *Union[T]) Validate() error {
 	if len(u.forms) == 0 {
@@ -194,6 +215,13 @@ func (u *Union[T]) Validate() error {
 			if f.Prefix != "" && g.Prefix != "" && strings.HasPrefix(f.Prefix, g.Prefix) {
 				return defect("prefix " + f.Prefix + " is unreachable behind " + g.Prefix)
 			}
+		}
+	}
+	// The initial text must read as one of the forms, as a Set of it would.
+	// u.text is still valueText only while no Set has succeeded.
+	if u.which < 0 && u.text != "" {
+		if _, _, err := u.resolve(u.text); err != nil {
+			return defect("default text " + strconv.Quote(u.text) + " is accepted by no form")
 		}
 	}
 	return nil

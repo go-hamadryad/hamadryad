@@ -250,7 +250,8 @@ type Form[T any] struct {
 }
 
 // Skip is a CONSTANT of a string type implementing error (not errors.New, which
-// would be a call run by package init): compare with ==.
+// would be a call run by package init). Set recognises it with errors.Is, so
+// fmt.Errorf("%w", Skip) still means "not my form".
 type SkipError string
 func (e SkipError) Error() string { return string(e) }
 const Skip SkipError = "flagtypes: not this form"
@@ -431,8 +432,23 @@ result.
 - `NewUnion` takes the arguments in `NewEnum`'s order: `p, value, table, typ`,
   then the one extra (`valueText`; `mode` for the enums).
 - When a prefix matches and its form returns `Skip`, `Set` refuses with a real
-  error, `invalid uuid value "ESP"`; the sentinel is never wrapped, so
-  `errors.Is(err, Skip)` is false.
+  error, `uuid: invalid value "ESP"` (the form name once, from `FormError`);
+  the sentinel is never wrapped, so `errors.Is(err, Skip)` is false.
+- `Set` tests a form's error with `errors.Is(err, Skip)`, not `==`. A Parse
+  that adds context with `%w` (`fmt.Errorf("x: %w", Skip)`) therefore still
+  falls through instead of leaking `flagtypes: not this form` as a refusal;
+  one that flattens it with `%v` or `%s` has dropped the sentinel and refuses.
+  `errors.Is` on a comparable error value does not allocate (matching `Set`: 0).
+- `Validate` also refuses a non-empty `valueText` that no form accepts (run as
+  `Set` would, without storing). `typ` and `valueText` are adjacent strings
+  that keep `NewEnum`'s order, so a swap compiles; the swap puts a type name
+  such as `size` in `valueText`, which no form accepts, and the consumer's one
+  `Validate` test line reports it. It cannot see a swap when the table has a
+  catch-all last form (a GPT name accepts any text), nor when `typ` was empty
+  and `valueText` read as a form (`"auto"` swapped to `typ` and `valueText`
+  empty is skipped as "no default text").
+  It is a test-time check like the other table defects, so `NewUnion` stays
+  allocation-for-allocation as before.
 - `Completion[C, D]` keeps both type parameters explicit: they occur only in
   the result, so Go cannot infer them, and the package must not import cobra.
 - `Which()` is an index into the forms table, in declaration order.
