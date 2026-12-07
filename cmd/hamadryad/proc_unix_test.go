@@ -192,7 +192,7 @@ func TestRunCommandChildHoldsTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer out.Close()
-	ctx := context.WithValue(context.Background(), holdKey{}, l.f)
+	ctx := context.WithValue(context.Background(), holdKey{}, l.files())
 	// The shell exits at once; the background sleep keeps descriptor 3.
 	if err := runCommand(ctx, "sh", t.TempDir(), out, nil, "-c", "sleep 60 >/dev/null 2>&1 & echo $!"); err != nil {
 		t.Fatal(err)

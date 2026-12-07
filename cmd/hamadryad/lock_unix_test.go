@@ -213,6 +213,131 @@ func TestGenLockFallsBackToTheCacheFileWhereDirectoriesCannotBeLocked(t *testing
 	}
 }
 
+// The fallback is chosen from one run's errno, and a TRANSIENT ENOLCK (kernel
+// lock records exhausted, an NFSv3 lockd timeout) must not let that run in while
+// another holds the directory flock: every run takes the cache file too.
+func TestGenLockTransientENOLCKDoesNotSplitTheExclusion(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	isolateCache(t)
+	d := t.TempDir()
+	a, err := acquireGenLock(d) // run A: the directory flock works for it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Release()
+	old := dirLockFile
+	defer func() { dirLockFile = old }()
+	dirLockFile = func(*os.File) error { return syscall.ENOLCK } // run B: transient failure
+	if b, err := acquireGenLock(d); err == nil {
+		b.Release()
+		t.Fatal("run B took the cache file while run A holds the directory: both would rewrite the package")
+	}
+	// The other order: B (falling back) holds first, A is refused by the cache file.
+	a.Release()
+	b, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Release()
+	dirLockFile = old
+	if a2, err := acquireGenLock(d); err == nil {
+		a2.Release()
+		t.Fatal("run A got in beside a run holding the cache file")
+	}
+}
+
+// Both locks are held, and both are dropped by Release.
+func TestGenLockHoldsTheDirectoryAndTheCacheFile(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	isolateCache(t)
+	d := t.TempDir()
+	l, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := lockPath(d)
+	if err != nil || !lockHeld(p) {
+		t.Fatalf("the cache lock %s is not held (%v)", p, err)
+	}
+	if len(l.files()) != 2 {
+		t.Fatalf("want the directory and the cache file handed to the child, got %d", len(l.files()))
+	}
+	if err := l.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if lockHeld(p) {
+		t.Fatal("Release left the cache lock held")
+	}
+	again, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatalf("the directory lock was not released: %v", err)
+	}
+	again.Release()
+}
+
+// A cache that cannot be used (no HOME) must not stop a gen the directory flock
+// can serve; it only leaves the transient-ENOLCK window open.
+func TestGenLockWorksWithoutACacheWhileTheDirectoryLockWorks(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(k, "")
+	}
+	d := t.TempDir()
+	l, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatalf("gen must work on the directory flock alone: %v", err)
+	}
+	defer l.Release()
+	if len(l.files()) != 1 {
+		t.Fatalf("want the directory alone, got %d", len(l.files()))
+	}
+	if l2, err := acquireGenLock(d); err == nil {
+		l2.Release()
+		t.Fatal("the directory flock alone does not exclude a second run")
+	}
+	// Without a cache, a directory that cannot be locked has no lock at all: refuse, naming the cause.
+	old := dirLockFile
+	defer func() { dirLockFile = old }()
+	dirLockFile = func(*os.File) error { return syscall.ENOLCK }
+	if _, err := acquireGenLock(t.TempDir()); err == nil || !strings.Contains(err.Error(), cacheHint()) {
+		t.Fatalf("want a refusal naming %s: %v", cacheHint(), err)
+	}
+}
+
+// A read-only cache is unusable too (the lock file cannot be created).
+func TestGenLockWorksWithAReadOnlyCache(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	isolateCache(t)
+	d := t.TempDir()
+	p, err := lockPath(d) // creates the lock directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(p), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(p), 0o700)
+	l, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatalf("gen must work on the directory flock alone: %v", err)
+	}
+	defer l.Release()
+	if len(l.files()) != 1 {
+		t.Fatalf("want the directory alone, got %d", len(l.files()))
+	}
+}
+
 func TestGenLockRefusalNamesTheAbsolutePath(t *testing.T) {
 	if usesCacheFile {
 		t.Skip("the cache file's refusal names its own path")
