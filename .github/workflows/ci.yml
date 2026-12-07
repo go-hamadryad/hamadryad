@@ -210,6 +210,30 @@ jobs:
           GOARCH: "386"
         run: go vet ./...
 
+  # flagtypes/internal/oracle is its own module: it parses the same command
+  # lines with upstream spf13/pflag and cobra, thediveo/enumflag, and flagtypes,
+  # and holds the allocation and init-time tests. No other job compiles it.
+  flagtypes-oracle:
+    name: flagtypes oracle vet + test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flagtypes/internal/oracle
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: flagtypes/internal/oracle/go.mod
+          cache: true
+          cache-dependency-path: flagtypes/internal/oracle/go.sum
+      - run: go version
+      - run: go vet ./...
+      - run: go test ./...
+      - name: vet 386
+        env:
+          GOARCH: "386"
+        run: go vet ./...
+
   # The baseline every later number is read against: the fwimg#41 protocol
   # (static binaries, CGO_ENABLED=0, one core, interleaved rounds, medians) on
   # the four probe programs. Nothing here gates on a threshold; it records.

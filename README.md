@@ -57,6 +57,21 @@ cmd.SetArgs(words)
 It adds no dependency to the main module; the comparison with `google/shlex`
 and `mvdan.cc/sh/v3/shell` is in its own module, `tools/bench/shellwords`.
 
+## `flagtypes`: enum and union flag values
+
+`github.com/go-hamadryad/hamadryad/flagtypes` adds three value types that
+satisfy `pflag.Value` (so they work with `Var` in our pflag and in upstream
+pflag) and plug into completion through `Completion[C, D]`, which fits both our
+cobra and upstream cobra: `Enum[E]` (one name out of a table, optional aliases,
+ASCII `FoldCase`), `EnumSlice[E]` (comma list, enumflag's replace-then-merge
+semantics) and `Union[T]` (ordered forms such as `auto|<bytes>` or
+`<index>|<GPT name>|<UUID>`, with a `name:` prefix to force a form). The
+package has no dependency, no reflection, no regexp and no package-level init
+work: a 20-choice table adds 0 allocations before `main`, and registering an
+enum costs 6 allocations where enumflag costs 33 to 40. Differential tests
+against enumflag v2.2.1, upstream pflag and cobra live in the nested module
+`flagtypes/internal/oracle`. Design and numbers: `design/flag-enum-union.md`.
+
 ## Drop-in modules (step 4 of [#28](https://github.com/go-hamadryad/hamadryad/issues/28))
 
 A program that imports `github.com/spf13/cobra`, `github.com/spf13/pflag` and
