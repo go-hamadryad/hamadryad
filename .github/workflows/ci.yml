@@ -65,6 +65,28 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  # tools/bench/shellwords is its own module (google/shlex and mvdan.cc/sh are
+  # the reference implementations; the root module has no dependency).
+  bench-shellwords:
+    name: tools/bench/shellwords build + vet + govulncheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/bench/shellwords
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/bench/shellwords/go.mod
+          cache: true
+          cache-dependency-path: tools/bench/shellwords/go.sum
+      - run: go version
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -run '^$' ./...
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - run: govulncheck ./...
+
   # cobra/doc is its own module (go-md2man and yaml are its dependencies; the
   # root module has none). The upstream-equality tests are in oracle/.
   doc:

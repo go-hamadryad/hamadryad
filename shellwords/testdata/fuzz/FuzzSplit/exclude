@@ -1,0 +1,2 @@
+go test fuzz v1
+string("--exclude \"Library/Application Support\" a\"b c\"'d'")
