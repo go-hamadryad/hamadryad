@@ -33,7 +33,7 @@ func lockPath(dir string) (string, error) {
 	}
 	root := filepath.Join(cache, "hamadryad", "genlock")
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return "", err
+		return "", fmt.Errorf("gen: create the lock directory %s: %w", root, err)
 	}
 	sum := sha256.Sum256([]byte(real))
 	return filepath.Join(root, hex.EncodeToString(sum[:])+lockSuffix), nil
