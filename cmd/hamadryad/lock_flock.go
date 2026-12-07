@@ -44,7 +44,8 @@ var cacheLockFile = lockFile
 
 // errCacheUnusable marks a cache lock file that cannot be had for a lasting
 // reason: no cache directory, no permission to write there (EACCES, EPERM,
-// EROFS), or a file system that cannot lock at all. It is not a holder, and not
+// EROFS), or a file system that does not support locks (ENOTSUP, EOPNOTSUPP,
+// EBADF; not ENOLCK, which can be transient and refuses). It is not a holder, and not
 // a reason to stop where the directory flock works. Any other failure (EMFILE,
 // ENFILE, ENOSPC, EIO...) may be transient, and a run that skipped the cache
 // file for one would leave the split open, so it refuses.
@@ -59,8 +60,9 @@ func cacheFileUnusable(err error) bool {
 
 // acquireCacheFile takes the identity-keyed cache lock file (lockPath). A cache
 // that is unusable (cacheFileUnusable, or a lock call the file system does not
-// support) is reported as errCacheUnusable wrapping the cause; a holder and any
-// other failure are returned as is.
+// support: ENOTSUP, EOPNOTSUPP, EBADF) is reported as errCacheUnusable wrapping
+// the cause; a holder is returned as is, and any other lock failure, ENOLCK
+// included, refuses with an error naming the cache file.
 func acquireCacheFile(dir string) (*heldLock, error) {
 	p, err := lockPath(dir)
 	if err != nil {
@@ -77,14 +79,34 @@ func acquireCacheFile(dir string) (*heldLock, error) {
 		return nil, err
 	}
 	// A refusal names the package directory, which the other run locks as well.
-	l, err := lockWith(f, dir, cacheLockFile)
-	if err != nil && dirLockUnsupported(err) {
-		// A cache on a file system without locks (HOME on NFS, lockd unreachable):
-		// acquireGenLock goes on with the directory flock alone if that works, and
-		// refuses if neither can lock.
+	var lockErr error // the lock call's own failure, not a holder
+	l, err := lockWith(f, dir, func(f *os.File) error {
+		err := cacheLockFile(f)
+		if err != nil && !errors.Is(err, errLocked) {
+			lockErr = err
+		}
+		return err
+	})
+	switch {
+	case err == nil, lockErr == nil:
+		return l, err // taken, or a holder (its refusal names the directory)
+	case cacheLockUnsupported(lockErr):
+		// A cache on a file system that does not lock: acquireGenLock goes on with
+		// the directory flock alone if that works, and refuses if neither can lock.
 		return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
 	}
-	return l, err
+	// Anything else, ENOLCK included, refuses: it can be transient (lock records
+	// exhausted), and a run that went on without the cache lock could run beside
+	// another that took the cache lock and lost the directory's to the same error.
+	return nil, fmt.Errorf("gen: the cache's file system could not lock %s (for example HOME on NFS with lockd unreachable): %w", p, lockErr)
+}
+
+// cacheLockUnsupported reports an error that says the cache's file system does
+// not support locks at all (not that a lock was momentarily unavailable: ENOLCK
+// refuses, see acquireCacheFile).
+func cacheLockUnsupported(err error) bool {
+	return errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.EBADF)
 }
 
 // acquireGenLock locks the package directory itself: it opens dir read-only and

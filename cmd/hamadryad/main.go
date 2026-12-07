@@ -353,9 +353,9 @@ func RootCmd() *cobra.Command {
 			"directory's identity, and (Linux, macOS, the BSDs) the package directory itself, in that\n" +
 			"order. On Windows, Solaris, illumos and AIX only the cache file is locked, and where a\n" +
 			"file system cannot lock a directory (NFS, CIFS) it stands alone. Runs under different\n" +
-			"HOMEs are excluded through the directory lock only. With no usable cache directory gen\n" +
-			"keeps to the directory lock where it works (a transient ENOLCK can then let a second\n" +
-			"run in). gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
+			"HOMEs are excluded through the directory lock only. With no usable cache directory, or a\n" +
+			"cache file system without locks, gen keeps to the directory lock alone; transient cache\n" +
+			"errors, ENOLCK included, refuse. gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
 			"not exclude this gen; delete a leftover one once no older gen runs.\n" +
 			"SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
 			"restore the directory.",

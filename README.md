@@ -253,13 +253,18 @@ Limits. Runs under different cache directories (another `HOME`, `XDG_CACHE_HOME`
 `LocalAppData`) are not excluded through the cache file, only through the directory
 lock, so on Windows, the fcntl platforms and NFS/CIFS they are not excluded at all. If
 the cache directory cannot be used for a lasting reason (not absolute, no `HOME`, no
-permission to write there: EACCES, EPERM, EROFS) or its file system cannot lock (`HOME` on
-NFS with lockd unreachable: ENOLCK, ENOTSUP, EOPNOTSUPP), `gen` does not fail where the
-directory lock works: it keeps to the directory lock alone, and the transient-ENOLCK
-window above is open again there, as it is between runs under different cache
-directories (a cache on a file system without locks reduces the exclusion to the
-directory flock). Any other failure on the cache file
-(EMFILE, ENFILE, ENOSPC, EIO) may be transient and refuses. Where nothing can lock
+permission to write there: EACCES, EPERM, EROFS) or its file system does not support
+locks (the lock call answers ENOTSUP, EOPNOTSUPP or EBADF), `gen` does not fail where the
+directory lock works: it keeps to the directory lock alone, which excludes less (not
+runs under different cache directories, and the transient-ENOLCK window above is open
+again there). Any other failure on the cache file (EMFILE, ENFILE, ENOSPC, EIO) may be
+transient and refuses. So does ENOLCK on the cache lock, for the same reason: ENOLCK can
+be transient on a local kernel, and a run that went on without the cache lock could run
+beside another that took the cache lock and then got ENOLCK on the directory. The
+refusal names the cache file and says its file system could not lock it. A `HOME` on NFS
+whose lockd is unreachable therefore refuses, a deliberate change from v0.14.0
+(ENOLCK on the directory while the cache lock is held is unchanged: the cache keeps the
+exclusion). Where nothing can lock
 (no cache, no directory lock) it refuses and names the variable to set (`LocalAppData`
 on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other Unix; there is no
 fallback location). The cache file stays on purpose (deleting a lock file races) and the

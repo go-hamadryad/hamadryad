@@ -70,7 +70,7 @@ func TestGenLockCacheOnAFileSystemWithoutLocks(t *testing.T) {
 	if usesCacheFile {
 		t.Skip("this platform always uses the cache file")
 	}
-	for _, e := range []error{syscall.ENOLCK, syscall.ENOTSUP, syscall.EOPNOTSUPP} {
+	for _, e := range []error{syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.EBADF} {
 		t.Run(e.Error(), func(t *testing.T) {
 			isolateCache(t)
 			old := cacheLockFile
@@ -98,6 +98,66 @@ func TestGenLockCacheOnAFileSystemWithoutLocks(t *testing.T) {
 				t.Fatal("nothing can lock, yet gen went on")
 			}
 		})
+	}
+}
+
+// ENOLCK on the cache lock can be transient, so it refuses, naming the cache file,
+// even though the directory flock would have worked.
+func TestGenLockCacheENOLCKRefuses(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	isolateCache(t)
+	old := cacheLockFile
+	t.Cleanup(func() { cacheLockFile = old })
+	cacheLockFile = func(*os.File) error { return syscall.ENOLCK }
+	d := t.TempDir()
+	l, err := acquireGenLock(d)
+	if err == nil {
+		l.Release()
+		t.Fatal("ENOLCK on the cache lock must refuse")
+	}
+	if !strings.Contains(err.Error(), lockSuffix) || !strings.Contains(err.Error(), "file system") {
+		t.Fatalf("the refusal must name the cache file and its file system: %v", err)
+	}
+	// The refusal released everything: the directory is lockable again.
+	cacheLockFile = old
+	l, err = acquireGenLock(d)
+	if err != nil {
+		t.Fatalf("a refusal must not leave a lock behind: %v", err)
+	}
+	l.Release()
+}
+
+// Run B takes the cache lock and gets ENOLCK on the directory: it holds the cache
+// alone. Run A gets ENOLCK on the cache: it must refuse, so the two never run at once.
+func TestGenLockAsymmetricENOLCKNeverRunsTwo(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	isolateCache(t)
+	d := t.TempDir()
+
+	oldDir := dirLockFile
+	dirLockFile = func(*os.File) error { return syscall.ENOLCK }
+	b, err := acquireGenLock(d)
+	dirLockFile = oldDir
+	if err != nil {
+		t.Fatalf("run B must hold the cache alone: %v", err)
+	}
+	defer b.Release()
+
+	oldCache := cacheLockFile
+	t.Cleanup(func() { cacheLockFile = oldCache })
+	cacheLockFile = func(*os.File) error { return syscall.ENOLCK }
+	if a, err := acquireGenLock(d); err == nil {
+		a.Release()
+		t.Fatal("run A ran beside run B")
+	}
+	cacheLockFile = oldCache
+	if a, err := acquireGenLock(d); err == nil {
+		a.Release()
+		t.Fatal("run A ran beside run B through the cache file")
 	}
 }
 
