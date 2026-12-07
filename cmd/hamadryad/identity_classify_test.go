@@ -2,6 +2,13 @@ package main
 
 import "testing"
 
+// A platform that cannot lock hands the child nothing (not a nil descriptor).
+func TestHeldLockWithoutALockHandsNothingToTheChild(t *testing.T) {
+	if n := len((&heldLock{}).files()); n != 0 {
+		t.Fatalf("got %d files", n)
+	}
+}
+
 func TestFileIDUnsupportedClassification(t *testing.T) {
 	for _, c := range []struct {
 		code uintptr
