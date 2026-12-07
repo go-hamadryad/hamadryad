@@ -13,8 +13,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/build"
 	"go/format"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -26,9 +28,46 @@ import (
 // TablesFile is the name of the generated tables file.
 const TablesFile = "zz_hamadryad_prebuilt.go"
 
-// CobraPath is the import path generated files use for cobra: the upstream
-// path, which hamadryad's shim module carries.
+// CobraPath is the upstream import path of cobra, which hamadryad's drop-in
+// module carries (the drop-in route).
 const CobraPath = "github.com/spf13/cobra"
+
+// HamadryadPath is hamadryad's own cobra import path (the default route).
+const HamadryadPath = "github.com/go-hamadryad/hamadryad/cobra"
+
+// CobraPathOf returns the cobra import path the package in dir builds
+// against: HamadryadPath or CobraPath, read from the non-test files the
+// package builds (go/build's view of dir). A package importing both, or
+// neither, is refused: generating for the wrong one would compile and register
+// the tables into a cobra the CLI does not use, where they are silently never
+// consulted.
+//
+// A package that imports neither directly (its RootCmd may come from a
+// subpackage) is judged by its transitive dependencies, as `go list -deps`
+// resolves them under the tag the generated test is built with.
+func CobraPathOf(dir string) (string, error) {
+	p, err := build.ImportDir(dir, 0)
+	if err != nil {
+		return "", fmt.Errorf("gen: reading the imports of %s: %w", dir, err)
+	}
+	ham, up := cobraIn(p.Imports)
+	if !ham && !up {
+		deps, err := listDeps(dir)
+		if err != nil {
+			return "", fmt.Errorf("gen: listing the dependencies of %s: %w", dir, err)
+		}
+		ham, up = cobraIn(deps)
+	}
+	switch {
+	case ham && up:
+		return "", fmt.Errorf("gen: %s imports both %s and %s: tables can be generated for one cobra only", dir, HamadryadPath, CobraPath)
+	case ham:
+		return HamadryadPath, nil
+	case up:
+		return CobraPath, nil
+	}
+	return "", fmt.Errorf("gen: %s imports neither %s nor %s: it is not a CLI built on a hamadryad-supported cobra", dir, HamadryadPath, CobraPath)
+}
 
 // TestFile is the name of the generated test file.
 const TestFile = "zz_hamadryad_prebuilt_test.go"
@@ -82,6 +121,9 @@ func InputHash(dir string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// ModuleRoot returns the nearest directory at or above dir that holds go.mod.
+func ModuleRoot(dir string) (string, error) { return moduleRoot(dir) }
+
 // moduleRoot returns the nearest directory at or above dir that holds go.mod.
 func moduleRoot(dir string) (string, error) {
 	d, err := absPath(dir)
@@ -98,6 +140,33 @@ func moduleRoot(dir string) (string, error) {
 		}
 		d = up
 	}
+}
+
+// cobraIn reports which of the two cobra paths appear in imports.
+func cobraIn(imports []string) (ham, up bool) {
+	for _, imp := range imports {
+		switch imp {
+		case HamadryadPath:
+			ham = true
+		case CobraPath:
+			up = true
+		}
+	}
+	return ham, up
+}
+
+// listDeps returns the import paths of the transitive dependencies of the
+// package in dir, built with the hamadryad tag (the tag of the generated
+// files). A replaceable seam: tests stub it.
+var listDeps = func(dir string) ([]string, error) {
+	c := exec.Command("go", "list", "-deps", "-tags", "hamadryad", "-f", "{{.ImportPath}}", ".")
+	c.Dir = dir
+	var out, errb bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errb
+	if err := c.Run(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return strings.Fields(out.String()), nil
 }
 
 // Source renders the tables file for a package named pkg whose CLI imports
@@ -161,7 +230,12 @@ func Check(t TB, dir string, newRoot func() *cobra.Command) {
 			t.Fatalf("%v", err)
 			return
 		}
-		src, err := Source(p, pkg, CobraPath)
+		path, err := CobraPathOf(dir)
+		if err != nil {
+			t.Fatalf("%v", err)
+			return
+		}
+		src, err := Source(p, pkg, path)
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
