@@ -25,8 +25,9 @@ type fileIDInfo struct {
 // ReFS (Dev Drive), where the 64-bit file index of GetFileInformationByHandle is
 // not guaranteed to be: there two directories could share one lock file and the
 // second gen be refused for nothing (exclusion itself is never lost). Where the
-// call is unavailable or refused (older Windows, FAT, some network shares) it
-// falls back to the 64-bit index.
+// call is unsupported (older Windows, FAT, some network shares: see
+// fileIDUnsupported) it falls back to the 64-bit index; any other error refuses,
+// so a transient failure cannot name the directory differently from another run.
 func dirIdentity(dir string) (string, error) {
 	p, err := syscall.UTF16PtrFromString(dir)
 	if err != nil {
@@ -39,11 +40,18 @@ func dirIdentity(dir string) (string, error) {
 	}
 	defer syscall.CloseHandle(h)
 	var id fileIDInfo
+	// No such export (before Windows Vista): the 64-bit index is all there is.
 	if procGetFileInformationByHandleEx.Find() == nil {
-		r, _, _ := procGetFileInformationByHandleEx.Call(uintptr(h), fileIDInfoClass,
+		r, _, e := procGetFileInformationByHandleEx.Call(uintptr(h), fileIDInfoClass,
 			uintptr(unsafe.Pointer(&id)), unsafe.Sizeof(id))
 		if r != 0 {
 			return fmt.Sprintf("%x-%x", id.VolumeSerialNumber, id.FileID), nil
+		}
+		// Only "unsupported" falls back; any other failure refuses, so that two
+		// runs never name one directory by different ids (and lock different files).
+		errno, ok := e.(syscall.Errno)
+		if !ok || !fileIDUnsupported(uintptr(errno)) {
+			return "", fmt.Errorf("gen: file id of %s: %w", dir, e)
 		}
 	}
 	var fi syscall.ByHandleFileInformation

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +32,27 @@ func acquireCacheLock(dir string) (*heldLock, error) {
 		return nil, err
 	}
 	return lockDir(p)
+}
+
+// errCacheUnusable marks acquireCacheFile's failure to get at a cache lock file
+// at all (no cache directory, not writable): not a holder, and not a reason to
+// stop where the directory flock works.
+var errCacheUnusable = errors.New("cache lock unusable")
+
+// acquireCacheFile is acquireCacheLock for the flock platforms, which also lock
+// the directory: a cache that cannot be reached is reported as errCacheUnusable
+// (wrapping the cause), while a holder or a failing lock call is returned as is.
+func acquireCacheFile(dir string) (*heldLock, error) {
+	p, err := lockPath(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
+	}
+	f, err := osOpenFile(p, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
+	}
+	// A refusal names the package directory, which the other run locks as well.
+	return lockWith(f, dir, lockFile)
 }
 
 // lockPath returns the lock file of the package directory dir, creating its

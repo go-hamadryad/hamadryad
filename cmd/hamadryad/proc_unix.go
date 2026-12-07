@@ -31,8 +31,8 @@ func ownGroup(c *exec.Cmd) {
 	}
 }
 
-// holdLock gives the child the lock file as its descriptor 3. The lock is on
-// the open file description, so it is held until the last process that has the
-// descriptor (the child and what it started, which keep it across exec) exits,
-// even if gen is killed first.
-func holdLock(c *exec.Cmd, f *os.File) { c.ExtraFiles = []*os.File{f} }
+// holdLock gives the child the lock files as its descriptors 3 (and 4 where gen
+// holds two). The lock is on the open file description, so it is held until the
+// last process that has the descriptor (the child and what it started, which
+// keep it across exec) exits, even if gen is killed first.
+func holdLock(c *exec.Cmd, fs []*os.File) { c.ExtraFiles = fs }

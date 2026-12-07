@@ -58,8 +58,8 @@ func runCommand(ctx context.Context, name, dir string, out, errOut *os.File, arg
 	}
 	c.WaitDelay = pipeGrace // a survivor holding the pipe must not hang Wait
 	ownGroup(c)
-	if f, ok := ctx.Value(holdKey{}).(*os.File); ok && f != nil {
-		holdLock(c, f)
+	if fs, ok := ctx.Value(holdKey{}).([]*os.File); ok && len(fs) > 0 {
+		holdLock(c, fs)
 	}
 	err := c.Run()
 	if errors.Is(err, exec.ErrWaitDelay) {
@@ -127,11 +127,12 @@ func (s snapshot) restore() error {
 // Every snapshot is taken, and the restore armed, before any file is touched.
 // An interrupt (SIGINT, SIGTERM, SIGHUP, SIGQUIT) kills the go test child and
 // then restores like any other failure. On flock platforms
-// (Linux, macOS, the BSDs) gen locks the package directory itself, so nothing is
-// left anywhere and the directory's identity (its inode) decides. On Windows,
-// Solaris, illumos and AIX it locks a 0-byte file under
+// (Linux, macOS, the BSDs) gen locks a 0-byte file under
 // os.UserCacheDir()/hamadryad/genlock named by the directory's identity (see
-// lockPath); nothing is left in the package. A second gen on the same directory
+// lockPath) and then the package directory itself (the inode decides, whatever
+// the HOME); a run whose directory flock fails transiently is still excluded by
+// the cache file. On Windows, Solaris, illumos and AIX only the cache file is
+// locked; nothing is ever left in the package. A second gen on the same directory
 // is refused; if an earlier run was killed outright, its leftover
 // tables.previous is put back at the next start.
 func generate(dir string, out, errOut *os.File) (err error) {
@@ -184,7 +185,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 
 	ctx, stop := interruptContext()
 	defer stop()
-	ctx = context.WithValue(ctx, holdKey{}, lk.f)
+	ctx = context.WithValue(ctx, holdKey{}, lk.files())
 	defer func() {
 		if err == nil {
 			if moved {
@@ -227,15 +228,33 @@ const lockSuffix = ".genlock"
 // errLocked is lockFile's answer when another holder has the lock.
 var errLocked = errors.New("locked")
 
-// heldLock is the lock file, open, with the kernel lock on it.
-type heldLock struct{ f *os.File }
+// heldLock is the lock file, open, with the kernel lock on it. On the flock
+// platforms it holds a second one (also): the cache file first, then the
+// directory, always in that order.
+type heldLock struct{ f, also *os.File }
 
-// Release drops the lock and closes the file. The file stays on disk.
+// files lists what the child is handed (see holdLock): the locked file, and the
+// second one where gen holds two (the cache file and the directory).
+func (l *heldLock) files() []*os.File {
+	if l.f == nil { // a platform that cannot lock
+		return nil
+	}
+	if l.also != nil {
+		return []*os.File{l.f, l.also}
+	}
+	return []*os.File{l.f}
+}
+
+// Release drops the lock(s) and closes the file(s). The lock file stays on disk.
 func (l *heldLock) Release() error {
 	if l.f == nil { // a platform that cannot lock
 		return nil
 	}
-	return errors.Join(unlockFile(l.f), l.f.Close())
+	err := errors.Join(unlockFile(l.f), l.f.Close())
+	if l.also != nil {
+		err = errors.Join(err, unlockFile(l.also), l.also.Close())
+	}
+	return err
 }
 
 // lockDir takes a kernel lock on the lock file (flock on Unix, fcntl on
@@ -328,11 +347,13 @@ func RootCmd() *cobra.Command {
 		Long: "Generate zz_hamadryad_prebuilt.go and its equality test from the CLI's own RootCmd().\n" +
 			"The tables are consulted only while a command's signature still equals the one they\n" +
 			"were rendered from; anything else renders live.\n" +
-			"While it runs, gen locks the package directory itself (Linux, macOS, the BSDs: nothing is\n" +
-			"written anywhere) or, on Windows, Solaris, illumos and AIX, and where a\n" +
-			"file system cannot lock a directory (NFS, CIFS), a file under the user cache\n" +
-			"directory named by the directory's identity (runs under different HOMEs are not excluded\n" +
-			"there). gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
+			"While it runs, gen locks a file under the user cache directory, named by the package\n" +
+			"directory's identity, and (Linux, macOS, the BSDs) the package directory itself, in that\n" +
+			"order. On Windows, Solaris, illumos and AIX only the cache file is locked, and where a\n" +
+			"file system cannot lock a directory (NFS, CIFS) it stands alone. Runs under different\n" +
+			"HOMEs are excluded through the directory lock only. With no usable cache directory gen\n" +
+			"keeps to the directory lock where it works (a transient ENOLCK can then let a second\n" +
+			"run in). gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
 			"not exclude this gen; delete a leftover one once no older gen runs.\n" +
 			"SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
 			"restore the directory.",

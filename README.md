@@ -235,24 +235,36 @@ put back, with `go.mod` and `go.sum` untouched, if the run fails. SIGINT, SIGTER
 SIGHUP and SIGQUIT kill the update's whole process tree and restore the directory.
 
 **Lock.** Two runs cannot touch one directory, and nothing is left in the package for
-`git add -A` to commit. On Unix other than Solaris, illumos and AIX, `gen` takes an
-exclusive `flock(2)` on the package directory itself: there is no lock file at all, the
-lock is the directory's inode, so a symlink, a case variant of the path (case-insensitive
-macOS volumes) and any `HOME` exclude each other, and the child (`go run`) inherits the
-lock, so it outlives a killed `gen` until the last process of the update exits. On
-Windows, Solaris, illumos and AIX, and on a file system that refuses a directory lock
-(Linux NFS and CIFS answer EBADF, ENOLCK or ENOTSUP), `gen` locks
-a 0-byte file under the user cache directory
+`git add -A` to commit. On Unix other than Solaris, illumos and AIX, `gen` takes two
+exclusive locks, always in this order: a 0-byte file under the user cache directory
 (`os.UserCacheDir()/hamadryad/genlock/<device-inode or volume-fileindex of the package>.genlock`,
-named by the directory's identity, not its spelling): there a symlink or case variant
-shares the lock, but runs under different cache directories (another `HOME`,
-`XDG_CACHE_HOME` or `LocalAppData`) are not excluded, the file stays on purpose
-(deleting a lock file races) and the file of a deleted package stays, so you may delete
-`genlock/` when no `gen` runs. The cache directory must be absolute, else `gen` refuses:
-set `LocalAppData` on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other
-Unix; there is no fallback location. On Windows only `gen` holds the lock, on Solaris,
-illumos and AIX it is an fcntl record lock, per process and not inherited. On Plan 9
-and other systems with neither, there is no lock.
+named by the directory's identity, not its spelling), then `flock(2)` on the package
+directory itself. The directory lock is the directory's inode, so a symlink, a case
+variant of the path (case-insensitive macOS volumes) and any `HOME` exclude each other;
+the cache file excludes runs that share a cache directory. Both are inherited by the
+child (`go run`), so they outlive a killed `gen` until the last process of the update
+exits. Holding both matters where the directory lock can fail for a moment (ENOLCK:
+kernel lock records exhausted, an NFSv3 lockd timeout): a run that gets that error is
+still excluded by the cache file the other run holds. Linux NFS and CIFS cannot lock a
+directory at all (EBADF, ENOLCK, ENOTSUP): there the cache file alone is the lock.
+On Windows, Solaris, illumos and AIX only the cache file is locked.
+
+Limits. Runs under different cache directories (another `HOME`, `XDG_CACHE_HOME` or
+`LocalAppData`) are not excluded through the cache file, only through the directory
+lock, so on Windows, the fcntl platforms and NFS/CIFS they are not excluded at all. If
+the cache directory cannot be used (not absolute, no `HOME`, read-only), `gen` does not
+fail where the directory lock works: it keeps to the directory lock alone, and the
+transient-ENOLCK window above is open again in that case only; where nothing can lock
+(no cache, no directory lock) it refuses and names the variable to set (`LocalAppData`
+on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other Unix; there is no
+fallback location). The cache file stays on purpose (deleting a lock file races) and the
+file of a deleted package stays, so you may delete `genlock/` when no `gen` runs. On
+Windows the identity is the 128-bit FILE_ID_INFO, and only an "unsupported" answer
+(ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER, no such export)
+falls back to the 64-bit index; any other error refuses, so a transient failure cannot
+name one directory two ways. On Windows only `gen` holds the lock; on Solaris, illumos
+and AIX it is an fcntl record lock, per process and not inherited. On Plan 9 and other
+systems with neither, there is no lock.
 
 `gen` v0.13.0 and earlier locked a `zz_hamadryad_prebuilt.go.genlock` inside the
 package; this `gen` does not use it, so an older and a newer `gen` do not exclude each

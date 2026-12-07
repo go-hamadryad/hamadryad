@@ -32,4 +32,4 @@ func ownGroup(c *exec.Cmd) {
 
 // holdLock cannot hand the lock file to the child here: os/exec has no
 // ExtraFiles on Windows, so gen alone holds the lock.
-func holdLock(*exec.Cmd, *os.File) {}
+func holdLock(*exec.Cmd, []*os.File) {}

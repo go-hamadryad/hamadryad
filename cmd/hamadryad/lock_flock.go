@@ -62,9 +62,31 @@ func acquireGenLock(dir string) (*heldLock, error) {
 		}
 		return nil, fmt.Errorf("gen: lock %s: %w", dir, err)
 	}
-	l, err := lockWith(f, dir, dirLockFile)
-	if err != nil && dirLockUnsupported(err) {
-		return acquireCacheLock(dir)
+	// The cache file first, then the directory, in that order in every run, so
+	// two runs cannot wait on each other. Taking the cache file always (not only
+	// when the directory flock fails) closes the split where a TRANSIENT failure
+	// (ENOLCK: lock records exhausted, an NFSv3 lockd timeout) sends one run to
+	// the cache file while another holds the directory: that run is excluded by
+	// the cache file the other holds as well.
+	cache, cerr := acquireCacheFile(dir)
+	if cerr != nil && !errors.Is(cerr, errCacheUnusable) {
+		f.Close()
+		return nil, cerr // a holder, or an I/O error on the lock file
 	}
-	return l, err
+	l, err := lockWith(f, dir, dirLockFile)
+	switch {
+	case err == nil && cache == nil:
+		return l, nil // no usable cache: the directory flock alone
+	case err == nil:
+		l.also = cache.f
+		return l, nil
+	case cache != nil && dirLockUnsupported(err):
+		return cache, nil // this file system cannot lock a directory
+	case cache != nil:
+		cache.Release()
+		return nil, err
+	case dirLockUnsupported(err):
+		return nil, cerr // nothing can lock here: say why the cache is unusable
+	}
+	return nil, err
 }
