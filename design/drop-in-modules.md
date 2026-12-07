@@ -67,7 +67,7 @@ build).
 Upstream's `AddGoFlagSet` and its companions (`AddGoFlag`, `CopyToGoFlagSet`,
 `PFlagFromGoFlag`, `ParseSkippedFlags`; the first three are methods of
 `*pflag.FlagSet`) need std `flag`: hamadryad's package `pflag` must never link std `flag` (user
-decision 2026-12-03, gate `TestNoStdFlagInPflagOrCobraDeps`), and a method with a
+decision 2026-12-03, gates `TestNoStdFlagInPflagDeps` and `TestNoStdFlagInCobraDeps`), and a method with a
 `*flag.FlagSet` parameter cannot exist without the import. Two modules, one
 choice per consumer:
 
