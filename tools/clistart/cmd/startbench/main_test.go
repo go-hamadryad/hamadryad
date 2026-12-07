@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -84,17 +86,20 @@ func run(t *testing.T, args ...string) (out string, err error) {
 func TestRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		args []string
-		want string
+		want string // a message of our own; "" when the OS words the error
+		is   error  // matched with errors.Is, not by the OS's text
 	}{
-		"zero rounds": {[]string{"--rounds", "0", "a=go version"}, "at least 1"},
-		"bad spec":    {[]string{"--rounds", "1", "--warmup", "0", "nospec"}, "want name=path"},
-		"bad summary": {[]string{"--rounds", "1", "--warmup", "0", "--summary", "/nonexistent-dir/x/s.md", "a=go version"}, "no such file"},
+		"zero rounds": {[]string{"--rounds", "0", "a=go version"}, "at least 1", nil},
+		"bad spec":    {[]string{"--rounds", "1", "--warmup", "0", "nospec"}, "want name=path", nil},
+		"bad summary": {[]string{"--rounds", "1", "--warmup", "0", "--summary", "/nonexistent-dir/x/s.md", "a=go version"}, "", fs.ErrNotExist},
 	} {
 		out, err := run(t, tc.args...)
 		if err == nil {
 			t.Errorf("%s: accepted, output %q", name, out)
 		} else if !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error %q does not say %q", name, err, tc.want)
+		} else if tc.is != nil && !errors.Is(err, tc.is) {
+			t.Errorf("%s: error %q is not %v", name, err, tc.is)
 		}
 	}
 }

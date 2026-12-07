@@ -304,6 +304,56 @@ func TestRunCommandSurvivorDoesNotMaskFailure(t *testing.T) {
 	}
 }
 
+// A relay that cannot write loses the child's output: that is reported when the
+// child succeeded, including when a survivor holds the other pipe open and
+// os/exec gives up with ErrWaitDelay (which drops the copy error), and it never
+// replaces the child's own failure.
+func TestRunCommandRelayWriteErrorIsReported(t *testing.T) {
+	old := pipeGrace
+	pipeGrace = 200 * time.Millisecond
+	defer func() { pipeGrace = old }()
+	closed := func() *os.File {
+		f, err := os.CreateTemp(t.TempDir(), "closed")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		return f
+	}
+	live := func() *os.File {
+		f, err := os.CreateTemp(t.TempDir(), "live")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	for name, script := range map[string]string{
+		"plain":          "echo done",
+		"survivor holds": "sleep 30 & echo $! >&2; echo done",
+	} {
+		t.Run(name, func(t *testing.T) {
+			errOut := live()
+			err := runCommand(context.Background(), "sh", t.TempDir(), closed(), errOut, "-c", script)
+			if b, _ := os.ReadFile(errOut.Name()); name == "survivor holds" {
+				if pid, perr := strconv.Atoi(strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])); perr == nil {
+					defer syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+			if err == nil || !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("a lost stdout was not reported: %v", err)
+			}
+		})
+	}
+	t.Run("child failure wins", func(t *testing.T) {
+		err := runCommand(context.Background(), "sh", t.TempDir(), closed(), nil, "-c", "echo done; exit 3")
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 3 {
+			t.Fatalf("err = %v, want the child's exit status 3", err)
+		}
+	})
+}
+
 func TestRunCommandCancelKillsTheTree(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "pid")
 	t.Setenv("HAMADRYAD_HELPER", "child")
