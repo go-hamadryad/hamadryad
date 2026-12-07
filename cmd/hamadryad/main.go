@@ -228,13 +228,15 @@ const lockSuffix = ".genlock"
 // errLocked is lockFile's answer when another holder has the lock.
 var errLocked = errors.New("locked")
 
-// heldLock is the lock file, open, with the kernel lock on it. On the flock
-// platforms it holds a second one (also): the cache file first, then the
-// directory, always in that order.
+// heldLock is the locked file, open, with the kernel lock on it: f is the lock
+// file (the cache file where the platform locks files only) or, on the flock
+// platforms, the package directory. There, also is the cache file when gen
+// holds both; they are taken the cache file first, then the directory, always
+// in that order.
 type heldLock struct{ f, also *os.File }
 
-// files lists what the child is handed (see holdLock): the locked file, and the
-// second one where gen holds two (the cache file and the directory).
+// files lists what the child is handed (see holdLock): f, and also where gen
+// holds two (the directory and the cache file).
 func (l *heldLock) files() []*os.File {
 	if l.f == nil { // a platform that cannot lock
 		return nil

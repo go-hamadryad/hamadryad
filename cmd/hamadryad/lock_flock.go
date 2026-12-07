@@ -33,20 +33,69 @@ func lockFile(f *os.File) error {
 // unlockFile has nothing to do: closing the descriptor releases the lock.
 func unlockFile(*os.File) error { return nil }
 
-// usesCacheFile reports whether acquireGenLock always keeps a lock file in the
-// user cache directory (false here: the package directory is locked itself,
-// except on a file system that cannot, see dirLockUnsupported).
+// usesCacheFile reports whether acquireGenLock needs the lock file in the user
+// cache directory (false here: the package directory is locked itself; the
+// cache file is taken as well when it can be, and alone on a file system that
+// cannot lock a directory, see dirLockUnsupported).
 const usesCacheFile = false
 
+// cacheLockFile is the lock taken on the cache file (a seam for tests).
+var cacheLockFile = lockFile
+
+// errCacheUnusable marks a cache lock file that cannot be had for a lasting
+// reason: no cache directory, no permission to write there (EACCES, EPERM,
+// EROFS), or a file system that cannot lock at all. It is not a holder, and not
+// a reason to stop where the directory flock works. Any other failure (EMFILE,
+// ENFILE, ENOSPC, EIO...) may be transient, and a run that skipped the cache
+// file for one would leave the split open, so it refuses.
+var errCacheUnusable = errors.New("cache lock unusable")
+
+// cacheFileUnusable reports a failure to reach or open the cache file that
+// errCacheUnusable covers.
+func cacheFileUnusable(err error) bool {
+	return errors.Is(err, errNoCacheDir) || errors.Is(err, syscall.EACCES) ||
+		errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EROFS)
+}
+
+// acquireCacheFile takes the identity-keyed cache lock file (lockPath). A cache
+// that is unusable (cacheFileUnusable, or a lock call the file system does not
+// support) is reported as errCacheUnusable wrapping the cause; a holder and any
+// other failure are returned as is.
+func acquireCacheFile(dir string) (*heldLock, error) {
+	p, err := lockPath(dir)
+	if err != nil {
+		if cacheFileUnusable(err) {
+			return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
+		}
+		return nil, err
+	}
+	f, err := osOpenFile(p, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		if cacheFileUnusable(err) {
+			return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
+		}
+		return nil, err
+	}
+	// A refusal names the package directory, which the other run locks as well.
+	l, err := lockWith(f, dir, cacheLockFile)
+	if err != nil && dirLockUnsupported(err) {
+		// A cache on a file system without locks (HOME on NFS, lockd unreachable):
+		// acquireGenLock goes on with the directory flock alone if that works, and
+		// refuses if neither can lock.
+		return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
+	}
+	return l, err
+}
+
 // acquireGenLock locks the package directory itself: it opens dir read-only and
-// takes the flock(2) on that descriptor, with no lock file anywhere. A lock is
-// on the open file, so its identity is the inode: a case variant of the path, a
-// symlink, a bind mount and any HOME all exclude each other, and a second gen
-// is refused whatever spelling or environment it came with. The descriptor is
-// handed to the child like a lock file's. Where the file system cannot lock a
-// directory (dirLockUnsupported), it falls back to the identity-keyed cache file,
-// which does not exclude runs under different HOMEs. A refusal names the
-// absolute path.
+// takes the flock(2) on that descriptor. A lock is on the open file, so its
+// identity is the inode: a case variant of the path, a symlink, a bind mount
+// and any HOME all exclude each other, and a second gen is refused whatever
+// spelling or environment it came with. It also takes the identity-keyed cache
+// file first (see below). Both descriptors are handed to the child like a lock
+// file's. Where the file system cannot lock a directory (dirLockUnsupported),
+// the cache file alone serves, which does not exclude runs under different
+// HOMEs. A refusal names the absolute path.
 func acquireGenLock(dir string) (*heldLock, error) {
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs

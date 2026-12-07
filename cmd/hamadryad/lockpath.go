@@ -34,26 +34,9 @@ func acquireCacheLock(dir string) (*heldLock, error) {
 	return lockDir(p)
 }
 
-// errCacheUnusable marks acquireCacheFile's failure to get at a cache lock file
-// at all (no cache directory, not writable): not a holder, and not a reason to
-// stop where the directory flock works.
-var errCacheUnusable = errors.New("cache lock unusable")
-
-// acquireCacheFile is acquireCacheLock for the flock platforms, which also lock
-// the directory: a cache that cannot be reached is reported as errCacheUnusable
-// (wrapping the cause), while a holder or a failing lock call is returned as is.
-func acquireCacheFile(dir string) (*heldLock, error) {
-	p, err := lockPath(dir)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
-	}
-	f, err := osOpenFile(p, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errCacheUnusable, err)
-	}
-	// A refusal names the package directory, which the other run locks as well.
-	return lockWith(f, dir, lockFile)
-}
+// errNoCacheDir marks lockPath's failure to resolve a cache directory at all
+// (no HOME, a relative path).
+var errNoCacheDir = errors.New("no cache directory")
 
 // lockPath returns the lock file of the package directory dir, creating its
 // parent. It is used where the directory itself cannot be locked (Windows and
@@ -74,7 +57,7 @@ func lockPath(dir string) (string, error) {
 		err = fmt.Errorf("cache directory %q is not absolute", cache)
 	}
 	if err != nil {
-		return "", fmt.Errorf("gen: no place for the lock file: %w (set %s to an absolute path)", err, cacheHint())
+		return "", fmt.Errorf("gen: no place for the lock file: %w (set %s to an absolute path): %w", err, cacheHint(), errNoCacheDir)
 	}
 	root := filepath.Join(cache, "hamadryad", "genlock")
 	if err := os.MkdirAll(root, 0o700); err != nil {

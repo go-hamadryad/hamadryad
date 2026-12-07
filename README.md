@@ -252,9 +252,13 @@ On Windows, Solaris, illumos and AIX only the cache file is locked.
 Limits. Runs under different cache directories (another `HOME`, `XDG_CACHE_HOME` or
 `LocalAppData`) are not excluded through the cache file, only through the directory
 lock, so on Windows, the fcntl platforms and NFS/CIFS they are not excluded at all. If
-the cache directory cannot be used (not absolute, no `HOME`, read-only), `gen` does not
-fail where the directory lock works: it keeps to the directory lock alone, and the
-transient-ENOLCK window above is open again in that case only; where nothing can lock
+the cache directory cannot be used for a lasting reason (not absolute, no `HOME`, no
+permission to write there: EACCES, EPERM, EROFS) or its file system cannot lock (`HOME` on
+NFS with lockd unreachable: ENOLCK, ENOTSUP, EOPNOTSUPP), `gen` does not fail where the
+directory lock works: it keeps to the directory lock alone, and the transient-ENOLCK
+window above is open again in that case only (a cache on a file system without locks
+reduces the exclusion to the directory flock). Any other failure on the cache file
+(EMFILE, ENFILE, ENOSPC, EIO) may be transient and refuses. Where nothing can lock
 (no cache, no directory lock) it refuses and names the variable to set (`LocalAppData`
 on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other Unix; there is no
 fallback location). The cache file stays on purpose (deleting a lock file races) and the
