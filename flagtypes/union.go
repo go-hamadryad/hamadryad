@@ -1,6 +1,7 @@
 package flagtypes
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -17,8 +18,12 @@ func (e SkipError) Error() string { return string(e) }
 
 // Skip is what a Form's Parse returns when the argument is not of its form, so
 // the next form is tried. It is a constant of a string type implementing error
-// (errors.New would be a call run by package init); compare with ==. Any other
-// error refuses the argument.
+// (errors.New would be a call run by package init). Only the bare value means
+// "not my form": Set compares with ==, so the union fails closed. A Parse that
+// wraps it with context, fmt.Errorf("braced GUID %s: %w", arg, Skip), has
+// recognised the argument and refuses it (`invalid value "arg"`, the sentinel
+// text never shown); it is never passed on to a looser form. Any other error
+// refuses the argument.
 const Skip SkipError = "flagtypes: not this form"
 
 // Form is one accepted shape of a Union.
@@ -82,6 +87,9 @@ type Union[T any] struct {
 // help shows), e.g. "auto"; a union cannot print an arbitrary T. forms is kept,
 // not copied.
 //
+// typ comes before valueText and both are strings, so a swap compiles and is
+// not detected: keep the order p, value, forms, typ, valueText.
+//
 // pflag hides a default whose text is "0" from the help (its zero-value rule),
 // so a union whose default is the index 0 shows no "(default 0)".
 func NewUnion[T any](p *T, value T, forms []Form[T], typ string, valueText string) *Union[T] {
@@ -110,6 +118,18 @@ func (u *Union[T]) accept(i int, v T, arg string) {
 // otherwise the forms are tried in order. A refused argument leaves the value,
 // Which and String untouched.
 func (u *Union[T]) Set(arg string) error {
+	i, v, err := u.resolve(arg)
+	if err != nil {
+		return err
+	}
+	u.accept(i, v, arg)
+	return nil
+}
+
+// resolve is Set without the store: the index of the form that accepts arg and
+// its value, or the refusal.
+func (u *Union[T]) resolve(arg string) (int, T, error) {
+	var zero T
 	for i := range u.forms {
 		f := &u.forms[i]
 		if f.Prefix == "" || !strings.HasPrefix(arg, f.Prefix) {
@@ -117,29 +137,30 @@ func (u *Union[T]) Set(arg string) error {
 		}
 		rest := arg[len(f.Prefix):]
 		v, err := f.Parse(rest)
-		if err == Skip {
+		if errors.Is(err, Skip) {
 			// The prefix selected this form and it declined: a real refusal,
-			// never the sentinel.
-			err = errString("invalid " + f.Name + " value " + strconv.Quote(rest))
+			// never the sentinel. FormError.Error names the form once.
+			err = errString("invalid value " + strconv.Quote(rest))
 		}
 		if err != nil {
-			return &FormError{Form: f.Name, Arg: arg, Err: err, Allowed: u.names()}
+			return -1, zero, &FormError{Form: f.Name, Arg: arg, Err: err, Allowed: u.names()}
 		}
-		u.accept(i, v, arg)
-		return nil
+		return i, v, nil
 	}
 	for i := range u.forms {
 		v, err := u.forms[i].Parse(arg)
-		if err == Skip {
+		if err == Skip { // bare only: a wrapped Skip is a refusal, see Skip
 			continue
 		}
-		if err != nil {
-			return &FormError{Form: u.forms[i].Name, Arg: arg, Err: err, Allowed: u.names()}
+		if errors.Is(err, Skip) {
+			err = errString("invalid value " + strconv.Quote(arg)) // never leak the sentinel
 		}
-		u.accept(i, v, arg)
-		return nil
+		if err != nil {
+			return -1, zero, &FormError{Form: u.forms[i].Name, Arg: arg, Err: err, Allowed: u.names()}
+		}
+		return i, v, nil
 	}
-	return &FormError{Arg: arg, Allowed: u.names()}
+	return -1, zero, &FormError{Arg: arg, Allowed: u.names()}
 }
 
 // String returns valueText until a Set succeeds, then the accepted argument as
@@ -172,8 +193,9 @@ func (u *Union[T]) Form() *Form[T] {
 
 // Validate reports the first defect of the table: no form, a form with no Name
 // or no Parse, a repeated Name, a repeated Prefix, or a Prefix that starts with
-// an earlier one (it could never be reached). It is not called by the
-// constructor; call it from one line of the consumer's tests.
+// an earlier one (it could never be reached). It runs no Parse and does not
+// look at valueText, which is display text and need not parse ("none"). It is
+// not called by the constructor; call it from one line of the consumer's tests.
 func (u *Union[T]) Validate() error {
 	if len(u.forms) == 0 {
 		return defect("no form")
