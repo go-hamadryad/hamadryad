@@ -24,8 +24,9 @@ func cacheHint() string {
 // acquireCacheLock takes the lock file lockPath names, keyed by the directory's
 // identity. Runs under different HOMEs (so different cache directories) are not
 // excluded through it, and stale lock files are never cleaned up. It is the lock
-// on Windows, Solaris, illumos and AIX, and the fallback elsewhere when a file
-// system cannot lock a directory.
+// on Windows, Solaris, illumos and AIX. On the flock platforms acquireGenLock
+// takes the same file too (acquireCacheFile), and alone when a file system
+// cannot lock a directory.
 func acquireCacheLock(dir string) (*heldLock, error) {
 	p, err := lockPath(dir)
 	if err != nil {
@@ -39,8 +40,8 @@ func acquireCacheLock(dir string) (*heldLock, error) {
 var errNoCacheDir = errors.New("no cache directory")
 
 // lockPath returns the lock file of the package directory dir, creating its
-// parent. It is used where the directory itself cannot be locked (Windows and
-// the fcntl platforms). The file lives in os.UserCacheDir()/hamadryad/genlock
+// parent. It is the lock where the directory itself cannot be locked (Windows
+// and the fcntl platforms), and the first of two on the flock platforms. The file lives in os.UserCacheDir()/hamadryad/genlock
 // and is named by the directory's identity (device and inode, or volume and file
 // index), not by its spelling: a case variant or a symlink of the path shares
 // the lock. The cache root must be absolute, and there is no fallback location:

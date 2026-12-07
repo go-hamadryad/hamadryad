@@ -256,8 +256,9 @@ the cache directory cannot be used for a lasting reason (not absolute, no `HOME`
 permission to write there: EACCES, EPERM, EROFS) or its file system cannot lock (`HOME` on
 NFS with lockd unreachable: ENOLCK, ENOTSUP, EOPNOTSUPP), `gen` does not fail where the
 directory lock works: it keeps to the directory lock alone, and the transient-ENOLCK
-window above is open again in that case only (a cache on a file system without locks
-reduces the exclusion to the directory flock). Any other failure on the cache file
+window above is open again there, as it is between runs under different cache
+directories (a cache on a file system without locks reduces the exclusion to the
+directory flock). Any other failure on the cache file
 (EMFILE, ENFILE, ENOSPC, EIO) may be transient and refuses. Where nothing can lock
 (no cache, no directory lock) it refuses and names the variable to set (`LocalAppData`
 on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other Unix; there is no
