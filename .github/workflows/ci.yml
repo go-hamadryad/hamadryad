@@ -44,6 +44,39 @@ jobs:
         run: |
           go build ./...
           go vet ./...
+      # cmd/hamadryad locks and signals per platform: fcntl on solaris,
+      # illumos and aix; no lock on plan9, js and wasip1; only the interrupt
+      # is caught on plan9 and js.
+      - name: vet cmd/hamadryad solaris
+        env:
+          GOOS: solaris
+          GOARCH: amd64
+        run: go vet ./cmd/hamadryad
+      - name: vet cmd/hamadryad illumos
+        env:
+          GOOS: illumos
+          GOARCH: amd64
+        run: go vet ./cmd/hamadryad
+      - name: vet cmd/hamadryad aix
+        env:
+          GOOS: aix
+          GOARCH: ppc64
+        run: go vet ./cmd/hamadryad
+      - name: vet cmd/hamadryad plan9
+        env:
+          GOOS: plan9
+          GOARCH: amd64
+        run: go vet ./cmd/hamadryad
+      - name: vet cmd/hamadryad js
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: go vet ./cmd/hamadryad
+      - name: vet cmd/hamadryad wasip1
+        env:
+          GOOS: wasip1
+          GOARCH: wasm
+        run: go vet ./cmd/hamadryad
 
   # tools/clistart is its own module (it depends on spf13/cobra on purpose: the
   # census reads cobra's types and the probes are the baseline).
