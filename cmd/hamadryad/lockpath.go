@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 )
 
+// absPath is filepath.Abs; a seam so a test can force its failure.
+var absPath = filepath.Abs
+
 // lockPath returns the lock file of the package directory dir, creating its
 // parent. The file lives in os.UserCacheDir()/hamadryad/genlock, named by the
 // hex sha256 of the directory's absolute path with symlinks resolved, so it
@@ -16,7 +19,7 @@ import (
 // inject into the path. There is deliberately no fallback location: two runs
 // choosing different places would both hold "the" lock.
 func lockPath(dir string) (string, error) {
-	abs, err := filepath.Abs(dir)
+	abs, err := absPath(dir)
 	if err != nil {
 		return "", err
 	}

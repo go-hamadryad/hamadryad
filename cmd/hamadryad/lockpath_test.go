@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -89,9 +90,9 @@ func TestLockPathRefusesWithoutACacheDir(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "HOME or XDG_CACHE_HOME") {
 		t.Fatalf("want the refusal naming the cause: %v", err)
 	}
-	// And gen refuses before touching anything.
+	// And gen refuses before touching anything, for that cause.
 	ran := noGoRun(t)
-	if err := generate(d, nil, nil); err == nil || *ran {
+	if err := generate(d, nil, nil); err == nil || !strings.Contains(err.Error(), "HOME or XDG_CACHE_HOME") || *ran {
 		t.Fatalf("err %v ran %v", err, *ran)
 	}
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
@@ -108,6 +109,36 @@ func TestLockPathRefusesARelativeXDGCacheHome(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "relative/cache")
 	if _, err := lockPath(t.TempDir()); err == nil {
 		t.Fatal("a relative cache dir must be refused")
+	}
+}
+
+func TestLockPathReportsEachFailure(t *testing.T) {
+	isolateCache(t)
+	if _, err := lockPath(filepath.Join(t.TempDir(), "missing")); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("a missing directory: %v", err)
+	}
+	// The cache location is a file: the lock directory cannot be created.
+	f := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(f, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(k, f)
+	}
+	d := staleDir(t)
+	if _, err := lockPath(d); err == nil || !strings.Contains(err.Error(), "genlock") {
+		t.Fatalf("an unusable cache: %v", err)
+	}
+	ran := noGoRun(t)
+	if err := generate(d, nil, nil); err == nil || !strings.Contains(err.Error(), "genlock") || *ran {
+		t.Fatalf("gen must refuse for that cause: %v ran %v", err, *ran)
+	}
+	boom := errors.New("abs-seam")
+	old := absPath
+	absPath = func(string) (string, error) { return "", boom }
+	defer func() { absPath = old }()
+	if _, err := lockPath(d); !errors.Is(err, boom) {
+		t.Fatalf("abs failure: %v", err)
 	}
 }
 
