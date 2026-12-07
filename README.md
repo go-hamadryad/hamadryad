@@ -264,10 +264,9 @@ beside another that took the cache lock and then got ENOLCK on the directory. Th
 refusal names the cache file and says its file system could not lock it. A `HOME` on NFS
 whose lockd is unreachable therefore refuses, a deliberate change from v0.14.0
 (ENOLCK on the directory while the cache lock is held is unchanged: the cache keeps the
-exclusion). Where nothing can lock
-(no cache, no directory lock) it refuses and names the variable to set (`LocalAppData`
-on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other Unix; there is no
-fallback location). The cache file stays on purpose (deleting a lock file races) and the
+exclusion). Where nothing can lock (no cache, no directory lock) it refuses and names
+the variable to set (`LocalAppData` on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or
+`HOME` on other Unix; there is no fallback location). The cache file stays on purpose (deleting a lock file races) and the
 file of a deleted package stays, so you may delete `genlock/` when no `gen` runs. On
 Windows the identity is the 128-bit FILE_ID_INFO, and only an "unsupported" answer
 (ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER, no such export)
