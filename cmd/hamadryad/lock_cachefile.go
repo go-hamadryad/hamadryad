@@ -7,13 +7,5 @@ package main
 // descriptor on this platform).
 const usesCacheFile = true
 
-// acquireGenLock takes the lock file lockPath names, keyed by the directory's
-// identity. Runs under different HOMEs (so different cache directories) are not
-// excluded on this platform, and stale lock files are never cleaned up.
-func acquireGenLock(dir string) (*heldLock, error) {
-	p, err := lockPath(dir)
-	if err != nil {
-		return nil, err
-	}
-	return lockDir(p)
-}
+// acquireGenLock takes the cache lock file (see acquireCacheLock).
+func acquireGenLock(dir string) (*heldLock, error) { return acquireCacheLock(dir) }

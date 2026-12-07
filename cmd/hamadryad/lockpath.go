@@ -20,6 +20,19 @@ func cacheHint() string {
 	return "XDG_CACHE_HOME or HOME"
 }
 
+// acquireCacheLock takes the lock file lockPath names, keyed by the directory's
+// identity. Runs under different HOMEs (so different cache directories) are not
+// excluded through it, and stale lock files are never cleaned up. It is the lock
+// on Windows, Solaris, illumos and AIX, and the fallback elsewhere when a file
+// system cannot lock a directory.
+func acquireCacheLock(dir string) (*heldLock, error) {
+	p, err := lockPath(dir)
+	if err != nil {
+		return nil, err
+	}
+	return lockDir(p)
+}
+
 // lockPath returns the lock file of the package directory dir, creating its
 // parent. It is used where the directory itself cannot be locked (Windows and
 // the fcntl platforms). The file lives in os.UserCacheDir()/hamadryad/genlock

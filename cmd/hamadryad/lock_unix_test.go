@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -169,5 +170,66 @@ func TestGenLockOfAMissingDirectoryIsNotExist(t *testing.T) {
 	}
 	if _, err := acquireGenLock(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("want ErrNotExist: %v", err)
+	}
+}
+
+// A file system that cannot lock a directory descriptor (NFS, CIFS) is not a
+// holder: the identity-keyed cache file takes over.
+func TestGenLockFallsBackToTheCacheFileWhereDirectoriesCannotBeLocked(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("this platform always uses the cache file")
+	}
+	for _, e := range []error{syscall.ENOLCK, syscall.EBADF, syscall.ENOTSUP, syscall.EOPNOTSUPP} {
+		t.Run(e.Error(), func(t *testing.T) {
+			isolateCache(t)
+			old := dirLockFile
+			defer func() { dirLockFile = old }()
+			dirLockFile = func(*os.File) error { return e }
+			d := t.TempDir()
+			l, err := acquireGenLock(d)
+			if err != nil {
+				t.Fatalf("no fallback: %v", err)
+			}
+			defer l.Release()
+			p, err := lockPath(d)
+			if err != nil || !lockHeld(p) {
+				t.Fatalf("the cache lock %s is not held (%v)", p, err)
+			}
+			if l2, err := acquireGenLock(d); err == nil {
+				l2.Release()
+				t.Fatal("the fallback does not exclude a second run")
+			}
+		})
+	}
+	// Another failure, and a holder, are refusals, not a reason to fall back.
+	for _, e := range []error{syscall.EIO, errLocked} {
+		old := dirLockFile
+		dirLockFile = func(*os.File) error { return e }
+		_, err := acquireGenLock(t.TempDir())
+		dirLockFile = old
+		if err == nil {
+			t.Fatalf("%v must refuse", e)
+		}
+	}
+}
+
+func TestGenLockRefusalNamesTheAbsolutePath(t *testing.T) {
+	if usesCacheFile {
+		t.Skip("the cache file's refusal names its own path")
+	}
+	d := t.TempDir()
+	first, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Release()
+	wd, _ := os.Getwd()
+	rel, err := filepath.Rel(wd, d)
+	if err != nil {
+		t.Skip("no relative spelling")
+	}
+	_, err = acquireGenLock(rel)
+	if err == nil || !strings.Contains(err.Error(), d) {
+		t.Fatalf("want the absolute path %s: %v", d, err)
 	}
 }

@@ -258,7 +258,13 @@ func lockDir(path string) (*heldLock, error) {
 // lockHandle takes the kernel lock on the open f (named path in messages) and
 // closes f if it is refused.
 func lockHandle(f *os.File, path string) (*heldLock, error) {
-	if err := lockFile(f); err != nil {
+	return lockWith(f, path, lockFile)
+}
+
+// lockWith is lockHandle with the locking call given (a seam for the directory
+// lock, whose failures some file systems answer differently).
+func lockWith(f *os.File, path string, lock func(*os.File) error) (*heldLock, error) {
+	if err := lock(f); err != nil {
 		f.Close()
 		if errors.Is(err, errLocked) {
 			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", path)
@@ -323,10 +329,12 @@ func RootCmd() *cobra.Command {
 			"The tables are consulted only while a command's signature still equals the one they\n" +
 			"were rendered from; anything else renders live.\n" +
 			"While it runs, gen locks the package directory itself (Linux, macOS, the BSDs: nothing is\n" +
-			"written anywhere) or, on Windows, Solaris, illumos and AIX, a file under the user cache\n" +
+			"written anywhere) or, on Windows, Solaris, illumos and AIX, and where a\n" +
+			"file system cannot lock a directory (NFS, CIFS), a file under the user cache\n" +
 			"directory named by the directory's identity (runs under different HOMEs are not excluded\n" +
 			"there). gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
-			"not exclude this gen; delete a leftover one once no older gen runs. SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
+			"not exclude this gen; delete a leftover one once no older gen runs.\n" +
+			"SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
 			"restore the directory.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

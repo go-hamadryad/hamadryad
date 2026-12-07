@@ -240,7 +240,8 @@ exclusive `flock(2)` on the package directory itself: there is no lock file at a
 lock is the directory's inode, so a symlink, a case variant of the path (case-insensitive
 macOS volumes) and any `HOME` exclude each other, and the child (`go run`) inherits the
 lock, so it outlives a killed `gen` until the last process of the update exits. On
-Windows, Solaris, illumos and AIX the directory cannot be locked that way, so `gen` locks
+Windows, Solaris, illumos and AIX, and on a file system that refuses a directory lock
+(Linux NFS and CIFS answer EBADF, ENOLCK or ENOTSUP), `gen` locks
 a 0-byte file under the user cache directory
 (`os.UserCacheDir()/hamadryad/genlock/<device-inode or volume-fileindex of the package>.genlock`,
 named by the directory's identity, not its spelling): there a symlink or case variant

@@ -246,7 +246,8 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if dirLockHeld(t, d) {
 		t.Fatal("the lock outlived the run")
 	}
-	// A lock file left by a dead run holds nothing: the next run takes it.
+	// A dead run holds nothing (nor does a cache lock file it left): the next
+	// run takes the lock.
 	calls = 0
 	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { calls++; return nil }
 	if err := generate(d, nil, nil); err != nil || calls != 1 {
