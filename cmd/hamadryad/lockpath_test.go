@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,6 +36,23 @@ func isolateCache(t *testing.T) string {
 	return c
 }
 
+// caseVariant returns d with the case of its last element swapped, or skips
+// when the file system tells the two spellings apart.
+func caseVariant(t *testing.T) (dir, variant string) {
+	t.Helper()
+	dir = filepath.Join(t.TempDir(), "PkgDir")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	variant = filepath.Join(filepath.Dir(dir), "pkgdir")
+	a, _ := os.Stat(dir)
+	b, err := os.Stat(variant)
+	if err != nil || !os.SameFile(a, b) {
+		t.Skip("case-sensitive file system")
+	}
+	return dir, variant
+}
+
 func TestLockPathIsDeterministicAndOutsideDir(t *testing.T) {
 	c := isolateCache(t)
 	d := t.TempDir()
@@ -49,7 +65,7 @@ func TestLockPathIsDeterministicAndOutsideDir(t *testing.T) {
 		t.Fatalf("not deterministic: %s vs %s", a, b)
 	}
 	rel, err := filepath.Rel(d, a)
-	if err != nil || strings.HasPrefix(rel, "..") == false {
+	if err != nil || !strings.HasPrefix(rel, "..") {
 		t.Fatalf("lock %s lies inside %s", a, d)
 	}
 	if !strings.Contains(a, filepath.Base(c)) || !strings.HasSuffix(a, lockSuffix) || filepath.Base(filepath.Dir(a)) != "genlock" {
@@ -58,9 +74,6 @@ func TestLockPathIsDeterministicAndOutsideDir(t *testing.T) {
 	other, _ := lockPath(t.TempDir())
 	if other == a {
 		t.Fatal("two directories share a lock")
-	}
-	if len(filepath.Base(a)) != 64+len(lockSuffix) {
-		t.Fatalf("name is not a sha256 hex: %s", filepath.Base(a))
 	}
 }
 
@@ -78,8 +91,21 @@ func TestLockPathFollowsSymlinks(t *testing.T) {
 	}
 }
 
+// The name is the directory's identity, not its spelling.
+func TestLockPathIgnoresTheCaseOfThePath(t *testing.T) {
+	isolateCache(t)
+	d, v := caseVariant(t)
+	a, err := lockPath(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := lockPath(v); err != nil || a != b {
+		t.Fatalf("%s vs %s (%v)", a, b, err)
+	}
+}
+
 func TestLockPathRefusesWithoutACacheDir(t *testing.T) {
-	if runtime.GOOS == "plan9" {
+	if runtime.GOOS == "plan9" || runtime.GOOS == "js" {
 		t.Skip("no cache dir variable")
 	}
 	d := staleDir(t)
@@ -87,12 +113,15 @@ func TestLockPathRefusesWithoutACacheDir(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	_, err := lockPath(d)
-	if err == nil || !strings.Contains(err.Error(), "HOME or XDG_CACHE_HOME") {
-		t.Fatalf("want the refusal naming the cause: %v", err)
+	if err == nil || !strings.Contains(err.Error(), cacheHint()) {
+		t.Fatalf("want the refusal naming %s: %v", cacheHint(), err)
+	}
+	if !usesCacheFile {
+		return // gen locks the directory itself and needs no cache here
 	}
 	// And gen refuses before touching anything, for that cause.
 	ran := noGoRun(t)
-	if err := generate(d, nil, nil); err == nil || !strings.Contains(err.Error(), "HOME or XDG_CACHE_HOME") || *ran {
+	if err := generate(d, nil, nil); err == nil || !strings.Contains(err.Error(), cacheHint()) || *ran {
 		t.Fatalf("err %v ran %v", err, *ran)
 	}
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
@@ -101,12 +130,29 @@ func TestLockPathRefusesWithoutACacheDir(t *testing.T) {
 	}
 }
 
-func TestLockPathRefusesARelativeXDGCacheHome(t *testing.T) {
+func TestCacheHintNamesOnlyWhatTheSystemReads(t *testing.T) {
+	h := cacheHint()
 	switch runtime.GOOS {
-	case "windows", "darwin", "plan9", "ios", "js":
-		t.Skip("XDG_CACHE_HOME is not consulted here")
+	case "darwin", "ios":
+		if h != "HOME" {
+			t.Fatalf("darwin ignores XDG_CACHE_HOME: %q", h)
+		}
+	case "windows":
+		if h != "LocalAppData" {
+			t.Fatalf("%q", h)
+		}
 	}
-	t.Setenv("XDG_CACHE_HOME", "relative/cache")
+}
+
+// A relative cache root would put the lock in the working directory, which can
+// be the package: it is refused.
+func TestLockPathRefusesARelativeCacheRoot(t *testing.T) {
+	if runtime.GOOS == "plan9" || runtime.GOOS == "js" {
+		t.Skip("no cache dir variable")
+	}
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(k, "relative/cache")
+	}
 	if _, err := lockPath(t.TempDir()); err == nil {
 		t.Fatal("a relative cache dir must be refused")
 	}
@@ -129,16 +175,12 @@ func TestLockPathReportsEachFailure(t *testing.T) {
 	if _, err := lockPath(d); err == nil || !strings.Contains(err.Error(), "genlock") {
 		t.Fatalf("an unusable cache: %v", err)
 	}
+	if !usesCacheFile {
+		return
+	}
 	ran := noGoRun(t)
 	if err := generate(d, nil, nil); err == nil || !strings.Contains(err.Error(), "genlock") || *ran {
 		t.Fatalf("gen must refuse for that cause: %v ran %v", err, *ran)
-	}
-	boom := errors.New("abs-seam")
-	old := absPath
-	absPath = func(string) (string, error) { return "", boom }
-	defer func() { absPath = old }()
-	if _, err := lockPath(d); !errors.Is(err, boom) {
-		t.Fatalf("abs failure: %v", err)
 	}
 }
 

@@ -126,10 +126,13 @@ func (s snapshot) restore() error {
 //
 // Every snapshot is taken, and the restore armed, before any file is touched.
 // An interrupt (SIGINT, SIGTERM, SIGHUP, SIGQUIT) kills the go test child and
-// then restores like any other failure. A kernel lock on a 0-byte file under
-// os.UserCacheDir()/hamadryad/genlock (named by the hash of the directory's
-// real path, see lockPath; nothing is left in the package) refuses a second gen
-// on the same directory; if an earlier run was killed outright, its leftover
+// then restores like any other failure. On flock platforms
+// (Linux, macOS, the BSDs) gen locks the package directory itself, so nothing is
+// left anywhere and the directory's identity (its inode) decides. On Windows,
+// Solaris, illumos and AIX it locks a 0-byte file under
+// os.UserCacheDir()/hamadryad/genlock named by the directory's identity (see
+// lockPath); nothing is left in the package. A second gen on the same directory
+// is refused; if an earlier run was killed outright, its leftover
 // tables.previous is put back at the next start.
 func generate(dir string, out, errOut *os.File) (err error) {
 	pkg, err := gen.PackageOf(dir)
@@ -140,11 +143,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	aside := tables + asideSuffix
 	testFile := filepath.Join(dir, gen.TestFile)
 
-	lockFilePath, err := lockPath(dir)
-	if err != nil {
-		return err
-	}
-	lk, err := lockDir(lockFilePath)
+	lk, err := acquireGenLock(dir)
 	if err != nil {
 		return err
 	}
@@ -233,6 +232,9 @@ type heldLock struct{ f *os.File }
 
 // Release drops the lock and closes the file. The file stays on disk.
 func (l *heldLock) Release() error {
+	if l.f == nil { // a platform that cannot lock
+		return nil
+	}
 	return errors.Join(unlockFile(l.f), l.f.Close())
 }
 
@@ -250,6 +252,12 @@ func lockDir(path string) (*heldLock, error) {
 	if err != nil {
 		return nil, err
 	}
+	return lockHandle(f, path)
+}
+
+// lockHandle takes the kernel lock on the open f (named path in messages) and
+// closes f if it is refused.
+func lockHandle(f *os.File, path string) (*heldLock, error) {
 	if err := lockFile(f); err != nil {
 		f.Close()
 		if errors.Is(err, errLocked) {
@@ -314,10 +322,11 @@ func RootCmd() *cobra.Command {
 		Long: "Generate zz_hamadryad_prebuilt.go and its equality test from the CLI's own RootCmd().\n" +
 			"The tables are consulted only while a command's signature still equals the one they\n" +
 			"were rendered from; anything else renders live.\n" +
-			"While it runs, gen holds a lock file under the user cache directory\n" +
-			"(hamadryad/genlock/<hash of the package path>.genlock; nothing is left in the package).\n" +
-			"A zz_hamadryad_prebuilt.go.genlock left in a package by an older gen is safe to delete\n" +
-			"once no older gen runs. SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
+			"While it runs, gen locks the package directory itself (Linux, macOS, the BSDs: nothing is\n" +
+			"written anywhere) or, on Windows, Solaris, illumos and AIX, a file under the user cache\n" +
+			"directory named by the directory's identity (runs under different HOMEs are not excluded\n" +
+			"there). gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
+			"not exclude this gen; delete a leftover one once no older gen runs. SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
 			"restore the directory.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

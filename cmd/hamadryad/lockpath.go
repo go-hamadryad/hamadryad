@@ -1,40 +1,49 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
-// absPath is filepath.Abs; a seam so a test can force its failure.
-var absPath = filepath.Abs
+// cacheHint names the variables that decide the user cache directory here.
+func cacheHint() string {
+	switch runtime.GOOS {
+	case "darwin", "ios":
+		return "HOME"
+	case "windows":
+		return "LocalAppData"
+	case "plan9":
+		return "home"
+	}
+	return "XDG_CACHE_HOME or HOME"
+}
 
 // lockPath returns the lock file of the package directory dir, creating its
-// parent. The file lives in os.UserCacheDir()/hamadryad/genlock, named by the
-// hex sha256 of the directory's absolute path with symlinks resolved, so it
-// never lands in the package (git add -A cannot commit it), the same directory
-// reached through a symlink shares one lock, and the directory's name cannot
-// inject into the path. There is deliberately no fallback location: two runs
-// choosing different places would both hold "the" lock.
+// parent. It is used where the directory itself cannot be locked (Windows and
+// the fcntl platforms). The file lives in os.UserCacheDir()/hamadryad/genlock
+// and is named by the directory's identity (device and inode, or volume and file
+// index), not by its spelling: a case variant or a symlink of the path shares
+// the lock. The cache root must be absolute, and there is no fallback location:
+// two runs choosing different places would both hold "the" lock. Runs under
+// different cache directories are therefore not excluded, and a lock file of a
+// directory that is gone stays.
 func lockPath(dir string) (string, error) {
-	abs, err := absPath(dir)
-	if err != nil {
-		return "", err
-	}
-	real, err := filepath.EvalSymlinks(abs)
+	id, err := dirIdentity(dir)
 	if err != nil {
 		return "", err
 	}
 	cache, err := os.UserCacheDir()
+	if err == nil && !filepath.IsAbs(cache) {
+		err = fmt.Errorf("cache directory %q is not absolute", cache)
+	}
 	if err != nil {
-		return "", fmt.Errorf("gen: no place for the lock file: %w (set HOME or XDG_CACHE_HOME; LocalAppData on Windows)", err)
+		return "", fmt.Errorf("gen: no place for the lock file: %w (set %s to an absolute path)", err, cacheHint())
 	}
 	root := filepath.Join(cache, "hamadryad", "genlock")
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", fmt.Errorf("gen: create the lock directory %s: %w", root, err)
 	}
-	sum := sha256.Sum256([]byte(real))
-	return filepath.Join(root, hex.EncodeToString(sum[:])+lockSuffix), nil
+	return filepath.Join(root, id+lockSuffix), nil
 }

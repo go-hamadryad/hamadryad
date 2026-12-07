@@ -243,24 +243,17 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if inner == nil || !strings.Contains(inner.Error(), "another hamadryad gen, or a process it started, is running") {
 		t.Fatalf("second run: %v", inner)
 	}
-	lock, err := lockPath(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if lockHeld(lock) {
+	if dirLockHeld(t, d) {
 		t.Fatal("the lock outlived the run")
 	}
 	// A lock file left by a dead run holds nothing: the next run takes it.
-	if !exists(lock) {
-		t.Fatal("the lock file is expected to stay, unlocked")
-	}
 	calls = 0
 	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { calls++; return nil }
 	if err := generate(d, nil, nil); err != nil || calls != 1 {
 		t.Fatalf("a stale lock file must not block: %v (go runs: %d)", err, calls)
 	}
 	// A live holder is refused, and nothing runs.
-	held, err := lockDir(lock)
+	held, err := acquireGenLock(d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,19 +265,21 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if err := held.Release(); err != nil {
 		t.Fatal(err)
 	}
-	if lockHeld(lock) {
+	if dirLockHeld(t, d) {
 		t.Fatal("unlock did not release")
 	}
 }
 
-// dirLockHeld reports whether the gen lock of package directory d is held.
+// dirLockHeld reports whether another holder has the gen lock of package
+// directory d.
 func dirLockHeld(t *testing.T, d string) bool {
 	t.Helper()
-	p, err := lockPath(d)
+	l, err := acquireGenLock(d)
 	if err != nil {
-		t.Fatal(err)
+		return true
 	}
-	return lockHeld(p)
+	l.Release()
+	return false
 }
 
 // lockHeld reports whether another holder has the lock file at path.

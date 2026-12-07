@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -30,3 +31,28 @@ func lockFile(f *os.File) error {
 
 // unlockFile has nothing to do: closing the descriptor releases the lock.
 func unlockFile(*os.File) error { return nil }
+
+// usesCacheFile reports whether acquireGenLock keeps a lock file in the user
+// cache directory (false here: the package directory is locked itself).
+const usesCacheFile = false
+
+// acquireGenLock locks the package directory itself: it opens dir read-only and
+// takes the flock(2) on that descriptor, with no lock file anywhere. A lock is
+// on the open file, so its identity is the inode: a case variant of the path, a
+// symlink, a bind mount and any HOME all exclude each other, and a second gen
+// is refused whatever spelling or environment it came with. The descriptor is
+// handed to the child like a lock file's.
+func acquireGenLock(dir string) (*heldLock, error) {
+	f, err := osOpenFile(dir, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.IsDir() {
+		f.Close()
+		if err == nil {
+			err = errors.New("not a directory")
+		}
+		return nil, fmt.Errorf("gen: lock %s: %w", dir, err)
+	}
+	return lockHandle(f, dir)
+}
