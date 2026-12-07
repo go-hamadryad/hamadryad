@@ -130,6 +130,19 @@ func TestLockPathRefusesWithoutACacheDir(t *testing.T) {
 	}
 }
 
+func TestCacheLockRefusesWithoutACacheDirNamingTheCause(t *testing.T) {
+	if runtime.GOOS == "plan9" || runtime.GOOS == "js" {
+		t.Skip("no cache dir variable")
+	}
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(k, "")
+	}
+	l, err := acquireCacheLock(t.TempDir())
+	if err == nil || l != nil || !strings.Contains(err.Error(), cacheHint()) {
+		t.Fatalf("want the refusal naming %s: %v", cacheHint(), err)
+	}
+}
+
 func TestCacheHintNamesOnlyWhatTheSystemReads(t *testing.T) {
 	h := cacheHint()
 	switch runtime.GOOS {
