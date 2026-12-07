@@ -234,10 +234,14 @@ A previous `zz_hamadryad_prebuilt.go` written by `gen` is set aside during the r
 put back, with `go.mod` and `go.sum` untouched, if the run fails. SIGINT, SIGTERM,
 SIGHUP and SIGQUIT kill the update's whole process tree and restore the directory.
 
-**Lock file.** `gen` takes an exclusive lock on `zz_hamadryad_prebuilt.go.genlock` in
-the package, so two runs cannot touch one directory. The file is 0 bytes and is left in
-place on purpose (deleting a lock file races): add it to `.gitignore`. It is not the
-`.lock` name used by earlier unreleased builds. On Unix the child (`go run`) inherits
+**Lock file.** `gen` takes an exclusive lock on a 0-byte file under the user cache
+directory (`os.UserCacheDir()/hamadryad/genlock/<sha256 of the package's real path>.genlock`),
+so two runs cannot touch one directory and nothing is left in the package for `git add -A`
+to commit. The file stays in place on purpose (deleting a lock file races). If no cache
+directory can be determined, `gen` refuses: set `HOME` or `XDG_CACHE_HOME` (`LocalAppData`
+on Windows); there is no fallback location. A `zz_hamadryad_prebuilt.go.genlock` left in a
+package by an older `gen` is not deleted by this one; it is safe to delete once no older
+`gen` runs. On Unix the child (`go run`) inherits
 the lock, so it outlives a killed `gen` until the last process of the update exits;
 on Windows, Plan 9 and similar, only `gen` holds it; on Solaris, illumos and AIX it is
 an fcntl record lock, per process and not inherited.
@@ -245,7 +249,7 @@ an fcntl record lock, per process and not inherited.
 Because the child inherits the lock, a helper process that your own test leaves running
 (a daemon started in `TestMain`, a stray `sleep`) keeps the directory locked after `gen`
 has exited, and the next run is refused with "another hamadryad gen, or a process it
-started, is running". `lsof` or `fuser` on the `.genlock` file names the holder; the lock
+started, is running". `lsof` or `fuser` on the lock file named in the error names the holder; the lock
 frees when it exits. A signal that was ignored when `gen` started (`nohup` ignores
 SIGHUP) stays ignored. If the update succeeds but a leftover background process keeps
 its output open, `gen` prints a warning and keeps the new tables.

@@ -126,10 +126,10 @@ func (s snapshot) restore() error {
 //
 // Every snapshot is taken, and the restore armed, before any file is touched.
 // An interrupt (SIGINT, SIGTERM, SIGHUP, SIGQUIT) kills the go test child and
-// then restores like any other failure. A kernel lock on
-// zz_hamadryad_prebuilt.go.genlock, a 0-byte file gen leaves in the package
-// directory (ignore it in version control), refuses a second gen on the same
-// directory; if an earlier run was killed outright, its leftover
+// then restores like any other failure. A kernel lock on a 0-byte file under
+// os.UserCacheDir()/hamadryad/genlock (named by the hash of the directory's
+// real path, see lockPath; nothing is left in the package) refuses a second gen
+// on the same directory; if an earlier run was killed outright, its leftover
 // tables.previous is put back at the next start.
 func generate(dir string, out, errOut *os.File) (err error) {
 	pkg, err := gen.PackageOf(dir)
@@ -140,7 +140,11 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	aside := tables + asideSuffix
 	testFile := filepath.Join(dir, gen.TestFile)
 
-	lk, err := lockDir(tables + lockSuffix)
+	lockFilePath, err := lockPath(dir)
+	if err != nil {
+		return err
+	}
+	lk, err := lockDir(lockFilePath)
 	if err != nil {
 		return err
 	}
@@ -216,7 +220,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	return err
 }
 
-// lockSuffix names the lock file next to the tables. It is deliberately not
+// lockSuffix ends the lock file's name (formerly it sat next to the tables). It is deliberately not
 // ".lock": the O_EXCL lock of hamadryad v0.3.x refused to run while a file of
 // that name existed, so an older gen would refuse for ever beside a leftover.
 const lockSuffix = ".genlock"
@@ -249,9 +253,9 @@ func lockDir(path string) (*heldLock, error) {
 	if err := lockFile(f); err != nil {
 		f.Close()
 		if errors.Is(err, errLocked) {
-			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", filepath.Base(path))
+			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", path)
 		}
-		return nil, fmt.Errorf("gen: lock %s: %w", filepath.Base(path), err)
+		return nil, fmt.Errorf("gen: lock %s: %w", path, err)
 	}
 	return &heldLock{f: f}, nil
 }
@@ -310,9 +314,10 @@ func RootCmd() *cobra.Command {
 		Long: "Generate zz_hamadryad_prebuilt.go and its equality test from the CLI's own RootCmd().\n" +
 			"The tables are consulted only while a command's signature still equals the one they\n" +
 			"were rendered from; anything else renders live.\n" +
-			"While it runs, gen holds zz_hamadryad_prebuilt.go.genlock in the package (a 0-byte\n" +
-			"file, left behind on purpose: ignore it in version control; it is not the old .lock\n" +
-			"name). SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
+			"While it runs, gen holds a lock file under the user cache directory\n" +
+			"(hamadryad/genlock/<hash of the package path>.genlock; nothing is left in the package).\n" +
+			"A zz_hamadryad_prebuilt.go.genlock left in a package by an older gen is safe to delete\n" +
+			"once no older gen runs. SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
 			"restore the directory.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

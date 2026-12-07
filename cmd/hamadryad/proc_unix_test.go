@@ -169,12 +169,10 @@ func TestGenHangupKillsTheTreeAndRestores(t *testing.T) {
 	waitGone(t, waitPid(t, pidfile))
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
 	m, _ := os.ReadFile(filepath.Join(d, "go.mod"))
-	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) || lockHeld(filepath.Join(d, lockName)) {
+	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) || dirLockHeld(t, d) {
 		t.Fatalf("not restored: %q %q", b, m)
 	}
 }
-
-const lockName = "zz_hamadryad_prebuilt.go" + lockSuffix
 
 // The child gets the lock file, so the lock survives its holder: gen released
 // (or killed) while a process the update started is still running does not

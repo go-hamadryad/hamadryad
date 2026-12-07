@@ -190,7 +190,7 @@ func TestGenUnreadableGoSumTouchesNothing(t *testing.T) {
 		t.Fatalf("err %v ran %v", err, ran)
 	}
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
-	if string(b) != genStale || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) || lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.genlock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+	if string(b) != genStale || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) || dirLockHeld(t, d) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("files were touched: %q", b)
 	}
 }
@@ -243,7 +243,10 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if inner == nil || !strings.Contains(inner.Error(), "another hamadryad gen, or a process it started, is running") {
 		t.Fatalf("second run: %v", inner)
 	}
-	lock := filepath.Join(d, "zz_hamadryad_prebuilt.go.genlock")
+	lock, err := lockPath(d)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if lockHeld(lock) {
 		t.Fatal("the lock outlived the run")
 	}
@@ -272,6 +275,16 @@ func TestGenRefusesASecondRunInTheSameDirectory(t *testing.T) {
 	if lockHeld(lock) {
 		t.Fatal("unlock did not release")
 	}
+}
+
+// dirLockHeld reports whether the gen lock of package directory d is held.
+func dirLockHeld(t *testing.T, d string) bool {
+	t.Helper()
+	p, err := lockPath(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lockHeld(p)
 }
 
 // lockHeld reports whether another holder has the lock file at path.
@@ -303,7 +316,7 @@ func TestGenInterruptRestoresEverything(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
 	m, _ := os.ReadFile(filepath.Join(d, "go.mod"))
 	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) ||
-		lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.genlock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		dirLockHeld(t, d) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("not restored: %q %q", b, m)
 	}
 }
@@ -384,7 +397,7 @@ func assertUntouched(t *testing.T, d string) {
 	b, _ := os.ReadFile(filepath.Join(d, "zz_hamadryad_prebuilt.go"))
 	m, _ := os.ReadFile(filepath.Join(d, "go.mod"))
 	if string(b) != genStale || string(m) != genModText || exists(filepath.Join(d, "zz_hamadryad_prebuilt.go.previous")) ||
-		lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.genlock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+		dirLockHeld(t, d) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("directory not as found: tables %q go.mod %q", b, m)
 	}
 }
@@ -398,7 +411,7 @@ func TestGenRecoveryRenameFailureIsReported(t *testing.T) {
 	if err := generate(d, nil, nil); !errors.Is(err, boom) || *ran {
 		t.Fatalf("err %v ran %v", err, *ran)
 	}
-	if lockHeld(filepath.Join(d, "zz_hamadryad_prebuilt.go.genlock")) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+	if dirLockHeld(t, d) || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatal("files left behind")
 	}
 }
@@ -445,7 +458,7 @@ func TestGenUnreadableTablesTouchNothing(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Op != "read" || pe.Path != tables || *ran {
 		t.Fatalf("err %v ran %v", err, *ran)
 	}
-	if fi, serr := os.Stat(tables); serr != nil || !fi.IsDir() || lockHeld(tables+lockSuffix) || exists(tables+".previous") || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
+	if fi, serr := os.Stat(tables); serr != nil || !fi.IsDir() || dirLockHeld(t, d) || exists(tables+".previous") || exists(filepath.Join(d, "zz_hamadryad_prebuilt_test.go")) {
 		t.Fatalf("touched: %v", serr)
 	}
 }
@@ -502,7 +515,7 @@ func TestLockDirErrors(t *testing.T) {
 		return f, err
 	})
 	held, err := lockDir(p)
-	if err == nil || held != nil || !strings.Contains(err.Error(), "lock x.lock") || strings.Contains(err.Error(), "another") {
+	if err == nil || held != nil || !strings.Contains(err.Error(), "lock "+p+":") || strings.Contains(err.Error(), "another") {
 		t.Fatalf("err %v held %v", err, held != nil)
 	}
 }
