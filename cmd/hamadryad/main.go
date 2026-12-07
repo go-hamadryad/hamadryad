@@ -126,10 +126,13 @@ func (s snapshot) restore() error {
 //
 // Every snapshot is taken, and the restore armed, before any file is touched.
 // An interrupt (SIGINT, SIGTERM, SIGHUP, SIGQUIT) kills the go test child and
-// then restores like any other failure. A kernel lock on
-// zz_hamadryad_prebuilt.go.genlock, a 0-byte file gen leaves in the package
-// directory (ignore it in version control), refuses a second gen on the same
-// directory; if an earlier run was killed outright, its leftover
+// then restores like any other failure. On flock platforms
+// (Linux, macOS, the BSDs) gen locks the package directory itself, so nothing is
+// left anywhere and the directory's identity (its inode) decides. On Windows,
+// Solaris, illumos and AIX it locks a 0-byte file under
+// os.UserCacheDir()/hamadryad/genlock named by the directory's identity (see
+// lockPath); nothing is left in the package. A second gen on the same directory
+// is refused; if an earlier run was killed outright, its leftover
 // tables.previous is put back at the next start.
 func generate(dir string, out, errOut *os.File) (err error) {
 	pkg, err := gen.PackageOf(dir)
@@ -140,7 +143,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	aside := tables + asideSuffix
 	testFile := filepath.Join(dir, gen.TestFile)
 
-	lk, err := lockDir(tables + lockSuffix)
+	lk, err := acquireGenLock(dir)
 	if err != nil {
 		return err
 	}
@@ -216,7 +219,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	return err
 }
 
-// lockSuffix names the lock file next to the tables. It is deliberately not
+// lockSuffix ends the lock file's name (formerly it sat next to the tables). It is deliberately not
 // ".lock": the O_EXCL lock of hamadryad v0.3.x refused to run while a file of
 // that name existed, so an older gen would refuse for ever beside a leftover.
 const lockSuffix = ".genlock"
@@ -229,6 +232,9 @@ type heldLock struct{ f *os.File }
 
 // Release drops the lock and closes the file. The file stays on disk.
 func (l *heldLock) Release() error {
+	if l.f == nil { // a platform that cannot lock
+		return nil
+	}
 	return errors.Join(unlockFile(l.f), l.f.Close())
 }
 
@@ -246,12 +252,24 @@ func lockDir(path string) (*heldLock, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := lockFile(f); err != nil {
+	return lockHandle(f, path)
+}
+
+// lockHandle takes the kernel lock on the open f (named path in messages) and
+// closes f if it is refused.
+func lockHandle(f *os.File, path string) (*heldLock, error) {
+	return lockWith(f, path, lockFile)
+}
+
+// lockWith is lockHandle with the locking call given (a seam for the directory
+// lock, whose failures some file systems answer differently).
+func lockWith(f *os.File, path string, lock func(*os.File) error) (*heldLock, error) {
+	if err := lock(f); err != nil {
 		f.Close()
 		if errors.Is(err, errLocked) {
-			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", filepath.Base(path))
+			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", path)
 		}
-		return nil, fmt.Errorf("gen: lock %s: %w", filepath.Base(path), err)
+		return nil, fmt.Errorf("gen: lock %s: %w", path, err)
 	}
 	return &heldLock{f: f}, nil
 }
@@ -310,9 +328,13 @@ func RootCmd() *cobra.Command {
 		Long: "Generate zz_hamadryad_prebuilt.go and its equality test from the CLI's own RootCmd().\n" +
 			"The tables are consulted only while a command's signature still equals the one they\n" +
 			"were rendered from; anything else renders live.\n" +
-			"While it runs, gen holds zz_hamadryad_prebuilt.go.genlock in the package (a 0-byte\n" +
-			"file, left behind on purpose: ignore it in version control; it is not the old .lock\n" +
-			"name). SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
+			"While it runs, gen locks the package directory itself (Linux, macOS, the BSDs: nothing is\n" +
+			"written anywhere) or, on Windows, Solaris, illumos and AIX, and where a\n" +
+			"file system cannot lock a directory (NFS, CIFS), a file under the user cache\n" +
+			"directory named by the directory's identity (runs under different HOMEs are not excluded\n" +
+			"there). gen v0.13.0 and earlier locked zz_hamadryad_prebuilt.go.genlock instead and does\n" +
+			"not exclude this gen; delete a leftover one once no older gen runs.\n" +
+			"SIGINT, SIGTERM, SIGHUP and SIGQUIT kill the update's process tree and\n" +
 			"restore the directory.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

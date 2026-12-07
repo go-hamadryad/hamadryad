@@ -9,3 +9,9 @@ import "os"
 func lockFile(*os.File) error { return nil }
 
 func unlockFile(*os.File) error { return nil }
+
+const usesCacheFile = false
+
+// acquireGenLock cannot exclude a second gen on this platform: it returns a
+// lock that holds nothing.
+func acquireGenLock(string) (*heldLock, error) { return &heldLock{}, nil }

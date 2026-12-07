@@ -234,18 +234,35 @@ A previous `zz_hamadryad_prebuilt.go` written by `gen` is set aside during the r
 put back, with `go.mod` and `go.sum` untouched, if the run fails. SIGINT, SIGTERM,
 SIGHUP and SIGQUIT kill the update's whole process tree and restore the directory.
 
-**Lock file.** `gen` takes an exclusive lock on `zz_hamadryad_prebuilt.go.genlock` in
-the package, so two runs cannot touch one directory. The file is 0 bytes and is left in
-place on purpose (deleting a lock file races): add it to `.gitignore`. It is not the
-`.lock` name used by earlier unreleased builds. On Unix the child (`go run`) inherits
-the lock, so it outlives a killed `gen` until the last process of the update exits;
-on Windows, Plan 9 and similar, only `gen` holds it; on Solaris, illumos and AIX it is
-an fcntl record lock, per process and not inherited.
+**Lock.** Two runs cannot touch one directory, and nothing is left in the package for
+`git add -A` to commit. On Unix other than Solaris, illumos and AIX, `gen` takes an
+exclusive `flock(2)` on the package directory itself: there is no lock file at all, the
+lock is the directory's inode, so a symlink, a case variant of the path (case-insensitive
+macOS volumes) and any `HOME` exclude each other, and the child (`go run`) inherits the
+lock, so it outlives a killed `gen` until the last process of the update exits. On
+Windows, Solaris, illumos and AIX, and on a file system that refuses a directory lock
+(Linux NFS and CIFS answer EBADF, ENOLCK or ENOTSUP), `gen` locks
+a 0-byte file under the user cache directory
+(`os.UserCacheDir()/hamadryad/genlock/<device-inode or volume-fileindex of the package>.genlock`,
+named by the directory's identity, not its spelling): there a symlink or case variant
+shares the lock, but runs under different cache directories (another `HOME`,
+`XDG_CACHE_HOME` or `LocalAppData`) are not excluded, the file stays on purpose
+(deleting a lock file races) and the file of a deleted package stays, so you may delete
+`genlock/` when no `gen` runs. The cache directory must be absolute, else `gen` refuses:
+set `LocalAppData` on Windows, `HOME` on macOS, `XDG_CACHE_HOME` or `HOME` on other
+Unix; there is no fallback location. On Windows only `gen` holds the lock, on Solaris,
+illumos and AIX it is an fcntl record lock, per process and not inherited. On Plan 9
+and other systems with neither, there is no lock.
+
+`gen` v0.13.0 and earlier locked a `zz_hamadryad_prebuilt.go.genlock` inside the
+package; this `gen` does not use it, so an older and a newer `gen` do not exclude each
+other on one directory. Such a leftover file is not deleted by this one; delete it once
+no older `gen` runs.
 
 Because the child inherits the lock, a helper process that your own test leaves running
 (a daemon started in `TestMain`, a stray `sleep`) keeps the directory locked after `gen`
 has exited, and the next run is refused with "another hamadryad gen, or a process it
-started, is running". `lsof` or `fuser` on the `.genlock` file names the holder; the lock
+started, is running". `lsof` or `fuser` on the path named in the error names the holder; the lock
 frees when it exits. A signal that was ignored when `gen` started (`nohup` ignores
 SIGHUP) stays ignored. If the update succeeds but a leftover background process keeps
 its output open, `gen` prints a warning and keeps the new tables.
