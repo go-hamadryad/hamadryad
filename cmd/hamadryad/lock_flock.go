@@ -78,7 +78,8 @@ func acquireCacheFile(dir string) (*heldLock, error) {
 		}
 		return nil, err
 	}
-	// A refusal names the package directory, which the other run locks as well.
+	// A holder's refusal names the package directory, which the other run locks as
+	// well; a lock failure's refusal names the cache file (below).
 	var lockErr error // the lock call's own failure, not a holder
 	l, err := lockWith(f, dir, func(f *os.File) error {
 		err := cacheLockFile(f)
