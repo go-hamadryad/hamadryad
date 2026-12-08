@@ -47,6 +47,23 @@ func module(t *testing.T) string {
 // does not exclude them from one another: B can snapshot the module before A's
 // update edits go.mod, then fail and restore that older snapshot over A's
 // finished edit. The module lock serializes them.
+// A free module lock is returned as a lock, with no error and no waiting line.
+// It comes first in the file: a guard that fails to return it would crash the
+// tests below with a nil dereference before any of them could say why.
+func TestAFreeModLockIsTakenAtOnceAndSilently(t *testing.T) {
+	skipIfFcntlLocks(t)
+	isolateCache(t)
+	var out bytes.Buffer
+	l, err := acquireModLock(context.Background(), &out, t.TempDir(), t.TempDir())
+	if err != nil || l == nil {
+		t.Fatalf("a free module lock must be taken: %v %v", l, err)
+	}
+	l.Release()
+	if out.Len() != 0 {
+		t.Fatalf("a free lock must not say it waits: %q", out.String())
+	}
+}
+
 func TestGenOnTwoPackagesOfOneModuleDoesNotLoseTheOthersGoMod(t *testing.T) {
 	skipIfFcntlLocks(t)
 	isolateCache(t)
