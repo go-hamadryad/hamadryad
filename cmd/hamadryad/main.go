@@ -64,11 +64,18 @@ func runCommand(ctx context.Context, name, dir string, out, errOut *os.File, arg
 		c.Stderr = errRelay
 	}
 	c.WaitDelay = pipeGrace // a survivor holding the pipe must not hang Wait
-	ownGroup(c)
+	adopt, release := ownGroup(c)
+	defer release()
 	if fs, ok := ctx.Value(holdKey{}).([]*os.File); ok && len(fs) > 0 {
 		holdLock(c, fs)
 	}
-	err := c.Run()
+	// Run is Start then Wait; the step between lets Windows put the started
+	// process into its Job Object (a no-op elsewhere).
+	err := c.Start()
+	if err == nil {
+		adopt()
+		err = c.Wait()
+	}
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		// The child exited with status 0 (os/exec returns ErrWaitDelay only then:
 		// an exit error or a cancellation takes precedence). A relay that failed
