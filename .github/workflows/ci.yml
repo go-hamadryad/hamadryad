@@ -78,6 +78,23 @@ jobs:
           GOARCH: wasm
         run: go vet ./cmd/hamadryad
 
+  # cmd/hamadryad's Job Object code (proc_windows.go) can only run on Windows.
+  # -v lists the tests that ran; a Windows lane that selected none is not a pass.
+  windows:
+    name: cmd/hamadryad test (windows)
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go version
+      - run: go vet ./cmd/hamadryad
+      - run: go test -v ./cmd/hamadryad
+
   # tools/clistart is its own module (it depends on spf13/cobra on purpose: the
   # census reads cobra's types and the probes are the baseline).
   tools:

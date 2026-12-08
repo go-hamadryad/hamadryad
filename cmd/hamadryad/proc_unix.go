@@ -29,8 +29,13 @@ var killProc = syscall.Kill
 // The group first gets SIGTERM, so that `go run`, `go test` and what they run
 // can clean up (temporary directories, build locks); SIGKILL follows if a
 // member is still alive after killGrace. exec.Cmd.Cancel is the hook: os/exec
-// runs it on its own goroutine and Wait returns as soon as the child is
-// reaped, so waiting inside Cancel delays nothing the caller sees. The group
+// (go1.27.4, exec.go watchCtx and Wait) runs it on its own goroutine, but Wait
+// receives the watcher's result (exec.go:952) only after Cancel has returned,
+// and the WaitDelay timer starts only then (exec.go:837). So the caller waits
+// for Cancel: after a cancel, a tree that ignores SIGTERM ends about killGrace
+// (5 s) later, up to about killGrace+pipeGrace (7 s) when a survivor also holds
+// the output pipes; a tree that obeys SIGTERM ends at once, since the poll
+// returns as soon as the group is empty. The group
 // is looked at with signal 0 to the negative pid, which succeeds while any
 // member (a zombie included, until Wait reaps it) remains, so a grandchild that
 // ignores SIGTERM still gets its SIGKILL after the child is gone.

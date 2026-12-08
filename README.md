@@ -234,10 +234,13 @@ A previous `zz_hamadryad_prebuilt.go` written by `gen` is set aside during the r
 put back, with `go.mod` and `go.sum` untouched, if the run fails. SIGINT, SIGTERM,
 SIGHUP and SIGQUIT end the update's whole process tree and restore the directory. On
 Unix the tree's process group is sent SIGTERM first, and SIGKILL after five seconds if
-a member is still running, so `go run` and `go test` can clean up after themselves. On
+a member is still running, so `go run` and `go test` can clean up after themselves: after
+Ctrl-C, a tree that ignores SIGTERM ends about five seconds later, and up to about seven
+when a survivor also holds the output pipes open (the pipe grace is two seconds). On
 Windows the tree is in a Job Object and is terminated at once (there is no signal to
 ask it to stop); a descendant started in the instant between the child's start and its
-assignment to the job is not covered.
+assignment to the job is not covered. If the Job Object cannot be created or joined,
+`gen` warns on stderr and falls back to `taskkill /T /F`.
 
 **Lock.** Two runs cannot touch one directory, and nothing is left in the package for
 `git add -A` to commit. On Unix other than Solaris, illumos and AIX, `gen` takes two

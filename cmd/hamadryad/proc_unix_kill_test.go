@@ -4,9 +4,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -69,18 +72,44 @@ func TestCancelSendsSIGTERMFirst(t *testing.T) {
 	}
 }
 
-// A child that ignores SIGTERM is killed after the grace period, not before and
-// not much later.
+// A tree that ignores SIGTERM is killed after the grace period, not before and
+// not much later, and the GRANDCHILD dies with it. The grandchild holds the
+// output pipes, and os/exec's WaitDelay only kills the direct child, so without
+// the SIGKILL to the group the grandchild would live on and Wait would linger
+// for pipeGrace: both are asserted.
 func TestCancelEscalatesToSIGKILL(t *testing.T) {
-	old := killGrace
-	killGrace = 500 * time.Millisecond
-	defer func() { killGrace = old }()
-	marker := filepath.Join(t.TempDir(), "marker")
-	took := cancelAfterReady(t, "trap '' TERM; echo ready >&2; while :; do sleep 0.05; done", marker)
-	if took < killGrace {
-		t.Fatalf("the child ignoring SIGTERM ended after %v, before the %v grace", took, killGrace)
+	oldGrace, oldPipe := killGrace, pipeGrace
+	killGrace, pipeGrace = 500*time.Millisecond, 3*time.Second
+	defer func() { killGrace, pipeGrace = oldGrace, oldPipe }()
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	script := `trap '' TERM
+sh -c 'echo $$ > "$1.tmp"; mv "$1.tmp" "$1"; exec sleep 300' sh "$1" &
+while [ ! -s "$1" ]; do sleep 0.02; done
+echo ready >&2
+while :; do sleep 0.05; done`
+	took := cancelAfterReady(t, script, pidfile)
+	b, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if took > killGrace+10*time.Second {
-		t.Fatalf("SIGKILL came %v after the cancel, long after the %v grace", took, killGrace)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if took < killGrace {
+		t.Fatalf("the tree ignoring SIGTERM ended after %v, before the %v grace", took, killGrace)
+	}
+	if took > killGrace+time.Second {
+		t.Fatalf("the cancel took %v: SIGKILL did not follow the %v grace", took, killGrace)
+	}
+	// The grandchild is reparented and reaped by init: allow it a moment.
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the grandchild %d ignoring SIGTERM outlived the cancel", pid)
+		}
 	}
 }

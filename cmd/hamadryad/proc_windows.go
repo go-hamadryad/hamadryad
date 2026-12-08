@@ -3,9 +3,11 @@
 package main
 
 import (
-	"encoding/binary"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -48,19 +50,11 @@ func newJob() (*jobObject, error) {
 	return j, nil
 }
 
-// setLimitFlags sets JOBOBJECT_EXTENDED_LIMIT_INFORMATION.BasicLimitInformation.LimitFlags.
-// The structure is passed as bytes because its layout differs between 32 and 64
-// bits (LARGE_INTEGER fields are 8-aligned in C, not in Go): LimitFlags is at
-// offset 16 on both, the whole structure is 144 bytes on 64-bit and 112 on
-// 32-bit, and everything else stays zero.
+// setLimitFlags sets JOBOBJECT_EXTENDED_LIMIT_INFORMATION.BasicLimitInformation.LimitFlags,
+// the structure being built by jobExtendedLimitInfo (portable, layout tested).
 func (j *jobObject) setLimitFlags(flags uint32) error {
-	size := 144
-	if unsafe.Sizeof(uintptr(0)) == 4 {
-		size = 112
-	}
-	buf := make([]byte, size)
-	binary.LittleEndian.PutUint32(buf[16:], flags)
-	r, _, err := procSetInformationJob.Call(uintptr(j.h), jobObjectExtendedLimit, uintptr(unsafe.Pointer(&buf[0])), uintptr(size))
+	buf := jobExtendedLimitInfo(flags, int(unsafe.Sizeof(uintptr(0))))
+	r, _, err := procSetInformationJob.Call(uintptr(j.h), jobObjectExtendedLimit, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	if r == 0 {
 		return err
 	}
@@ -90,7 +84,7 @@ func (j *jobObject) assign(pid int) error {
 
 // terminate ends every process in the job. It reports false when the job holds
 // nothing to end (the child not assigned yet, assignment failed, or released),
-// so the caller falls back to killing the child itself.
+// so the caller falls back to taskkill /T.
 func (j *jobObject) terminate() (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -107,16 +101,36 @@ func (j *jobObject) terminate() (bool, error) {
 // release closes the handle once the command is over. KILL_ON_JOB_CLOSE is
 // cleared first: a process the update left running on purpose (a background
 // job that holds the output open, which gen warns about) is not to be killed
-// by a clean finish, as it is not on Unix.
-func (j *jobObject) release() {
+// by a clean finish, as it is not on Unix. It returns the error of clearing the
+// flag: the handle is closed all the same, and the caller says that the
+// survivors die with it.
+func (j *jobObject) release() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.h == 0 {
-		return
+		return nil
 	}
-	j.setLimitFlags(0)
+	err := j.setLimitFlags(0)
 	syscall.CloseHandle(j.h)
 	j.h = 0
+	return err
+}
+
+// warnOut receives the warnings below; a variable so tests can read them.
+var warnOut io.Writer = os.Stderr
+
+func warnf(format string, args ...any) {
+	fmt.Fprintf(warnOut, "hamadryad: warning: "+format+"\n", args...)
+}
+
+// taskkillTree ends the tree rooted at pid with `taskkill /T /F /PID`, the
+// fallback when no Job Object holds the child; if taskkill itself fails the
+// child alone is killed, as exec.CommandContext would.
+func taskkillTree(c *exec.Cmd) error {
+	if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid)).Run(); err != nil {
+		return c.Process.Kill()
+	}
+	return nil
 }
 
 // ownGroup makes a cancelled context end the child's whole process tree with a
@@ -126,11 +140,14 @@ func (j *jobObject) release() {
 //
 // Residual window, not closed: the child runs between Start and adopt, and a
 // descendant it started in that window is outside the job (os/exec cannot
-// create the process suspended). If the job cannot be created or joined, Cancel
-// falls back to killing the child alone, as exec.CommandContext would.
+// create the process suspended). If the job cannot be created, configured or
+// joined, one warning on stderr names the failing call, and Cancel falls back
+// to `taskkill /T /F /PID` (what gen used before the job), not to killing the
+// child alone.
 func ownGroup(c *exec.Cmd) (adopt, release func()) {
 	job, err := newJob()
 	if err != nil {
+		warnf("no Job Object for the update's processes (%v); a cancel will use taskkill /T instead", err)
 		job = nil
 	}
 	c.Cancel = func() error {
@@ -139,18 +156,21 @@ func ownGroup(c *exec.Cmd) (adopt, release func()) {
 				return err
 			}
 		}
-		return c.Process.Kill()
+		return taskkillTree(c)
 	}
 	adopt = func() {
 		if job != nil {
 			if err := job.assign(c.Process.Pid); err != nil {
-				job.release() // Cancel then falls back to killing the child
+				warnf("AssignProcessToJobObject: %v; a cancel will use taskkill /T instead", err)
+				job.release() // empty job: nothing to lose; Cancel then uses taskkill
 			}
 		}
 	}
 	release = func() {
 		if job != nil {
-			job.release()
+			if err := job.release(); err != nil {
+				warnf("SetInformationJobObject (clearing KILL_ON_JOB_CLOSE): %v; processes the update left running will be killed when the job handle closes", err)
+			}
 		}
 	}
 	return adopt, release
