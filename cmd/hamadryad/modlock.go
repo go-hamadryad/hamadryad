@@ -80,9 +80,6 @@ func moduleCacheFile(modRoot string) (*heldLock, error) {
 	}
 	if err := modLockFile(f); err != nil {
 		f.Close()
-		if errors.Is(err, errLocked) {
-			return nil, errLocked
-		}
 		return nil, fmt.Errorf("gen: lock %s: %w", p, err)
 	}
 	return &heldLock{f: f}, nil

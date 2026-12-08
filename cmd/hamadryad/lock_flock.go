@@ -176,12 +176,9 @@ func lockModuleDir(modRoot string) (*os.File, error) {
 
 // sameDirectory reports that a and b are one directory (by identity).
 func sameDirectory(a, b string) bool {
-	ia, err := dirIdentity(a)
-	if err != nil {
-		return false
-	}
-	ib, err := dirIdentity(b)
-	return err == nil && ia == ib
+	ia, erra := dirIdentity(a)
+	ib, errb := dirIdentity(b)
+	return erra == nil && errb == nil && ia == ib
 }
 
 // acquireGenLock locks the package directory itself: it opens dir read-only and

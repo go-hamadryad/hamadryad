@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -93,8 +94,17 @@ func TestGenOnTwoPackagesOfOneModuleDoesNotLoseTheOthersGoMod(t *testing.T) {
 		return errors.New("unexpected dir " + dir)
 	}
 
+	// A panic in a goroutine would abort the whole run: turn it into an error.
+	safely := func(dir string) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("generate panicked: %v", r)
+			}
+		}()
+		return generate(dir, nil, nil)
+	}
 	errA := make(chan error, 1)
-	go func() { errA <- generate(a, nil, nil) }()
+	go func() { errA <- safely(a) }()
 	select {
 	case <-aIn:
 	case err := <-errA: // a stopped before its update: fail, do not wait for ever
@@ -103,7 +113,7 @@ func TestGenOnTwoPackagesOfOneModuleDoesNotLoseTheOthersGoMod(t *testing.T) {
 		t.Fatal("a never reached its update")
 	}
 	errB := make(chan error, 1)
-	go func() { errB <- generate(b, nil, nil) }()
+	go func() { errB <- safely(b) }()
 	select {
 	case err := <-errA:
 		if err != nil {

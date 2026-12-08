@@ -80,6 +80,30 @@ func TestGenWithAReadOnlyCacheStillHoldsTheModuleLock(t *testing.T) {
 	}
 }
 
+// A module root that cannot be opened is reported with its own cause, not
+// replaced by what locking a missing descriptor says.
+func TestModLockReportsWhyTheModuleRootCannotBeOpened(t *testing.T) {
+	skipIfFcntlLocks(t)
+	isolateCache(t)
+	root := t.TempDir()
+	cause := errors.New("root refused")
+	old := osOpenFile
+	defer func() { osOpenFile = old }()
+	osOpenFile = func(name string, flag int, perm os.FileMode) (*os.File, error) {
+		if name == root {
+			return nil, cause
+		}
+		return old(name, flag, perm)
+	}
+	l, err := tryModLock(t.TempDir(), root)
+	if err == nil {
+		l.Release()
+	}
+	if !errors.Is(err, cause) {
+		t.Fatalf("want the open error of the module root, got %v", err)
+	}
+}
+
 // With a cache and a directory that cannot be locked, the cache file alone
 // serves.
 func TestModLockFallsBackToTheCacheFileWhereDirectoriesCannotBeLocked(t *testing.T) {
@@ -90,8 +114,8 @@ func TestModLockFallsBackToTheCacheFileWhereDirectoriesCannotBeLocked(t *testing
 	dirLockFile = func(*os.File) error { return syscall.ENOLCK }
 	root := t.TempDir()
 	l, err := tryModLock(t.TempDir(), root)
-	if err != nil {
-		t.Fatalf("the cache file must serve: %v", err)
+	if err != nil || l == nil {
+		t.Fatalf("the cache file must serve: %v %v", l, err)
 	}
 	defer l.Release()
 	if len(l.files()) != 1 {
