@@ -140,7 +140,7 @@ func TestGenRefusesWhenItCannotGetTheModuleLockBeforeItsContextEnds(t *testing.T
 
 func TestModLockFailuresAreReturned(t *testing.T) {
 	ctx := context.Background()
-	if _, err := acquireModLock(ctx, filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, err := acquireModLock(ctx, filepath.Join(t.TempDir(), "missing")); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Error("a module root that does not exist has no identity: want the error")
 	}
 	root := t.TempDir()
@@ -156,7 +156,9 @@ func TestModLockFailuresAreReturned(t *testing.T) {
 	oldLock := modLockFile
 	modLockFile = func(*os.File) error { return errors.New("no lock") }
 	start := time.Now()
-	_, err = acquireModLock(ctx, root)
+	short, cancel := context.WithTimeout(ctx, time.Second) // a wait would end here, wrongly
+	defer cancel()
+	_, err = acquireModLock(short, root)
 	modLockFile = oldLock
 	if err == nil || !strings.Contains(err.Error(), "no lock") || errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a lock failure other than a holder must be returned, not waited on: %v", err)
