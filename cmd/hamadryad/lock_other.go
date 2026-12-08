@@ -15,3 +15,6 @@ const usesCacheFile = false
 // acquireGenLock cannot exclude a second gen on this platform: it returns a
 // lock that holds nothing.
 func acquireGenLock(string) (*heldLock, error) { return &heldLock{}, nil }
+
+// tryModLock likewise holds nothing.
+func tryModLock(string, string) (*heldLock, error) { return &heldLock{}, nil }

@@ -296,6 +296,19 @@ frees when it exits. A signal that was ignored when `gen` started (`nohup` ignor
 SIGHUP) stays ignored. If the update succeeds but a leftover background process keeps
 its output open, `gen` prints a warning and keeps the new tables.
 
+The packages of one module share `go.mod` and `go.sum`, so a second lock, the module
+lock, makes two `gen`s on different packages of one module take turns (a `gen` on the
+same package is refused, as above). Unlike the package lock it waits, and prints one
+line on stderr naming the lock file when it starts to wait (`lsof` or `fuser` on it names
+the holder). It is built like the package lock: the module's root directory is locked
+itself, and the cache file `<identity>.modlock` as well when the cache is usable, so a
+missing `HOME` or a read-only cache does not stop `gen`. It is not handed to the update,
+so a background process your test leaves running cannot keep other packages waiting
+(only the package lock outlives a `gen` that was killed). The wait is not first come,
+first served: with three or more `gen`s, whichever polls first after a release goes on.
+A `gen` on a subpackage holding the module lock makes a `gen` on the module's root package
+refuse (its package lock is the module root) instead of wait.
+
 - **Build tag.** Both generated files are `//go:build hamadryad`: without
   `-tags hamadryad`, or against upstream cobra, nothing changes.
 - **Staleness.** Each command's signature (a 64-bit hash of everything the default

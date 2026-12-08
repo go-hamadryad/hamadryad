@@ -205,12 +205,13 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	held := lk.files()
 	mod, merr := gen.ModuleRoot(dir)
 	if merr == nil {
-		ml, lerr := acquireModLock(ctx, mod)
+		ml, lerr := acquireModLock(ctx, errOut, dir, mod)
 		if lerr != nil {
 			return lerr
 		}
 		defer func() { err = errors.Join(err, ml.Release()) }()
-		held = append(held, ml.files()...)
+		// Not added to held: the child does not need it, and an orphan that
+		// inherited it would keep every other package's gen waiting.
 	}
 
 	// A killed earlier run left the tables aside: they are the ones to keep.
