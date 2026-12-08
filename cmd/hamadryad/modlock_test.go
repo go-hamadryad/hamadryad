@@ -100,3 +100,32 @@ func TestModLockWaitsForTheHolderAndGivesUpWithItsContext(t *testing.T) {
 		t.Fatalf("the waiter must take the lock once it is released: %v", err)
 	}
 }
+
+func TestGenRefusesWhenItCannotGetTheModuleLockBeforeItsContextEnds(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/tool\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package tool\n\nimport _ \"github.com/go-hamadryad/hamadryad/cobra\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := acquireModLock(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+	ran := false
+	oldGo, oldCtx := runGo, interruptContext
+	defer func() { runGo, interruptContext = oldGo, oldCtx }()
+	runGo = func(context.Context, string, *os.File, *os.File, ...string) error { ran = true; return nil }
+	interruptContext = func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), 100*time.Millisecond)
+	}
+	err = generate(root, nil, nil)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || ran {
+		t.Fatalf("a gen that never got the module lock must stop, not run: err %v ran %v", err, ran)
+	}
+	if _, serr := os.Stat(filepath.Join(root, "zz_hamadryad_prebuilt_test.go")); serr == nil {
+		t.Fatal("a test file was written without the module lock")
+	}
+}
