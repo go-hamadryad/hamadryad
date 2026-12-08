@@ -14,6 +14,9 @@ const modLockSuffix = ".modlock"
 // modLockPoll is how often a waiting gen retries the module lock.
 var modLockPoll = 50 * time.Millisecond
 
+// modLockFile is lockFile, a seam for the tests.
+var modLockFile = lockFile
+
 // acquireModLock takes the kernel lock of the module rooted at modRoot, keyed by
 // the directory's identity like the package lock (see lockPath). Every package of
 // a module shares go.mod and go.sum, which an update may rewrite and which a
@@ -34,7 +37,7 @@ func acquireModLock(ctx context.Context, modRoot string) (*heldLock, error) {
 		return nil, err
 	}
 	for {
-		err := lockFile(f)
+		err := modLockFile(f)
 		if err == nil {
 			return &heldLock{f: f}, nil
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,11 +122,46 @@ func TestGenRefusesWhenItCannotGetTheModuleLockBeforeItsContextEnds(t *testing.T
 	interruptContext = func() (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.Background(), 100*time.Millisecond)
 	}
-	err = generate(root, nil, nil)
+	func() {
+		defer func() { // a guard that let nil through would panic after running
+			if r := recover(); r != nil {
+				t.Errorf("generate went on without the module lock and panicked: %v", r)
+			}
+		}()
+		err = generate(root, nil, nil)
+	}()
 	if err == nil || !errors.Is(err, context.DeadlineExceeded) || ran {
 		t.Fatalf("a gen that never got the module lock must stop, not run: err %v ran %v", err, ran)
 	}
 	if _, serr := os.Stat(filepath.Join(root, "zz_hamadryad_prebuilt_test.go")); serr == nil {
 		t.Fatal("a test file was written without the module lock")
+	}
+}
+
+func TestModLockFailuresAreReturned(t *testing.T) {
+	ctx := context.Background()
+	if _, err := acquireModLock(ctx, filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("a module root that does not exist has no identity: want the error")
+	}
+	root := t.TempDir()
+
+	oldOpen := osOpenFile
+	osOpenFile = func(string, int, os.FileMode) (*os.File, error) { return nil, errors.New("no open") }
+	_, err := acquireModLock(ctx, root)
+	osOpenFile = oldOpen
+	if err == nil || err.Error() != "no open" {
+		t.Errorf("an open failure must be returned as it is: %v", err)
+	}
+
+	oldLock := modLockFile
+	modLockFile = func(*os.File) error { return errors.New("no lock") }
+	start := time.Now()
+	_, err = acquireModLock(ctx, root)
+	modLockFile = oldLock
+	if err == nil || !strings.Contains(err.Error(), "no lock") || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a lock failure other than a holder must be returned, not waited on: %v", err)
+	}
+	if time.Since(start) > 40*time.Millisecond {
+		t.Errorf("a lock failure other than a holder was waited on for %v", time.Since(start))
 	}
 }
