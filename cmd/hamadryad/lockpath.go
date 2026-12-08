@@ -6,7 +6,25 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
+
+// namedIdentity is dirIdentity with the directory named in a failure: Windows
+// returns the bare "The system cannot find the file specified." without it.
+func namedIdentity(dir string) (string, error) {
+	return nameIdentityFailure(dir)(dirIdentity(dir))
+}
+
+// nameIdentityFailure returns the function that adds dir to an identity error
+// that does not already name it.
+func nameIdentityFailure(dir string) func(string, error) (string, error) {
+	return func(id string, err error) (string, error) {
+		if err != nil && !strings.Contains(err.Error(), dir) {
+			return "", fmt.Errorf("gen: identity of %s: %w", dir, err)
+		}
+		return id, err
+	}
+}
 
 // cacheHint names the variables that decide the user cache directory here.
 func cacheHint() string {
@@ -49,7 +67,7 @@ var errNoCacheDir = errors.New("no cache directory")
 // different cache directories are therefore not excluded, and a lock file of a
 // directory that is gone stays.
 func lockPath(dir string) (string, error) {
-	id, err := dirIdentity(dir)
+	id, err := namedIdentity(dir)
 	if err != nil {
 		return "", err
 	}
