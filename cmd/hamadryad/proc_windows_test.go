@@ -77,7 +77,7 @@ func TestCancelEndsTheJob(t *testing.T) {
 // A clean finish leaves a process the command started running: the job's
 // kill-on-close is cleared before its handle is closed.
 func TestReleaseDoesNotKillSurvivors(t *testing.T) {
-	c := exec.Command(os.Args[0], "-test.run=^TestHelperWinTree$")
+	c := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestHelperWinTree$")
 	c.Env = append(os.Environ(), "HAMADRYAD_HELPER=grandchild")
 	adopt, release := ownGroup(c)
 	if err := c.Start(); err != nil {
