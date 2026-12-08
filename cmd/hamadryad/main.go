@@ -74,19 +74,21 @@ func runCommand(ctx context.Context, name, dir string, out, errOut *os.File, arg
 		// an exit error or a cancellation takes precedence). A relay that failed
 		// to write its output is reported, since the output was lost; a child's
 		// own failure is never replaced by it.
-		if rerr := errors.Join(outRelay.failure(), errRelay.failure()); rerr != nil {
-			return fmt.Errorf("gen: relaying the output of %s: %w", name, rerr)
+		var rerr error
+		if r := errors.Join(outRelay.failure(), errRelay.failure()); r != nil {
+			rerr = fmt.Errorf("gen: relaying the output of %s: %w", name, r)
 		}
-	}
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// A leftover background process kept the output pipe open. The update
-		// succeeded, and reverting it for that would throw good tables away.
-		w := io.Writer(os.Stderr)
-		if errOut != nil {
-			w = errOut
+		if errors.Is(err, exec.ErrWaitDelay) {
+			// A leftover background process kept the output pipe open. The update
+			// succeeded, and reverting it for that would throw good tables away;
+			// the warning is printed whether or not a relay also failed.
+			w := io.Writer(os.Stderr)
+			if errOut != nil {
+				w = errOut
+			}
+			fmt.Fprintf(w, "gen: warning: %s succeeded, but a process it started still holds its output open\n", name)
 		}
-		fmt.Fprintf(w, "gen: warning: %s succeeded, but a process it started still holds its output open\n", name)
-		return nil
+		return rerr
 	}
 	return err
 }

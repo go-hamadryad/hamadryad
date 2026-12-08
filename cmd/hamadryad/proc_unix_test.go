@@ -339,6 +339,9 @@ func TestRunCommandRelayWriteErrorIsReported(t *testing.T) {
 				if pid, perr := strconv.Atoi(strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])); perr == nil {
 					defer syscall.Kill(pid, syscall.SIGKILL)
 				}
+				if !strings.Contains(string(b), "still holds its output open") {
+					t.Errorf("the survivor warning was not printed beside the relay error: %q", b)
+				}
 			}
 			if err == nil || !errors.Is(err, os.ErrClosed) {
 				t.Fatalf("a lost stdout was not reported: %v", err)

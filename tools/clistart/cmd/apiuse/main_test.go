@@ -659,6 +659,15 @@ func TestRunRefusals(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.is != nil && !errors.Is(err, tc.is)) {
 				t.Fatalf("err = %v, want %q / %v", err, tc.want, tc.is)
 			}
+			if name == "list unreadable" {
+				// Reading a directory fails with a *fs.PathError on every OS (the
+				// OS words the cause); an error dropped by the scanner would read
+				// as an empty list instead.
+				var pe *fs.PathError
+				if !errors.As(err, &pe) || pe.Path != dir {
+					t.Fatalf("err = %v, want a *fs.PathError naming %s", err, dir)
+				}
+			}
 		})
 	}
 }
