@@ -76,16 +76,19 @@ func (e *FormError) Unwrap() error { return e.Err }
 type Union[T any] struct {
 	p     *T
 	forms []Form[T]
-	typ   string
+	// typ is the name Type returns; "" makes Type list the form names.
+	typ string
+	// text is what String returns until a Set succeeds (NewUnion's valueText).
 	text  string
 	which int
 }
 
 // NewUnion returns a Union that stores into p, with *p = value as the default.
 // The arguments follow NewEnum's order: p, value, table, typ, then the one
-// extra. valueText is what String returns until a Set succeeds (the DefValue
-// help shows), e.g. "auto"; a union cannot print an arbitrary T. forms is kept,
-// not copied.
+// extra. typ is the name Type returns, shown in help as the flag's value
+// placeholder; "" makes Type list the form names joined by "|". valueText is
+// what String returns until a Set succeeds (the DefValue help shows), e.g.
+// "auto"; a union cannot print an arbitrary T. forms is kept, not copied.
 //
 // typ comes before valueText and both are strings, so a swap compiles and is
 // not detected: keep the order p, value, forms, typ, valueText.

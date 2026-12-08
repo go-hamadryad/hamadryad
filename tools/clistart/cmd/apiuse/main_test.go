@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -641,21 +642,31 @@ func TestRunRefusals(t *testing.T) {
 	writeTree(t, filepath.Dir(badInv), map[string]string{"inv.json": "{not json", "empty.json": `{"repos":[]}`})
 	for name, tc := range map[string]struct {
 		o    options
-		want string
+		want string // a message of our own; "" when the OS words the error
+		is   error  // the OS error to match with errors.Is, not by its text
 	}{
-		"missing list":    {options{lists: []string{filepath.Join(dir, "none")}, apiDir: api, jobs: 1, clone: clone}, "no such file"},
-		"list unreadable": {options{lists: []string{dir}, apiDir: api, jobs: 1, clone: clone}, "is a directory"},
-		"api unreadable":  {options{lists: []string{good}, apiDir: filepath.Join(dir, "none"), jobs: 1, clone: clone}, "reading the libraries' own surface"},
-		"inventory gone":  {options{lists: []string{good}, apiDir: api, jobs: 1, clone: clone, inventory: filepath.Join(dir, "none")}, "no such file"},
-		"inventory bad":   {options{lists: []string{good}, apiDir: api, jobs: 1, clone: clone, inventory: badInv}, "invalid character"},
-		"inventory empty": {options{lists: []string{good}, apiDir: api, jobs: 1, clone: clone, inventory: filepath.Join(filepath.Dir(badInv), "empty.json")}, "no repository in the inventory"},
+		"missing list":    {options{lists: []string{filepath.Join(dir, "none")}, apiDir: api, jobs: 1, clone: clone}, "", fs.ErrNotExist},
+		"list unreadable": {options{lists: []string{dir}, apiDir: api, jobs: 1, clone: clone}, "", nil}, // EISDIR on Unix, another error on Windows
+		"api unreadable":  {options{lists: []string{good}, apiDir: filepath.Join(dir, "none"), jobs: 1, clone: clone}, "reading the libraries' own surface", nil},
+		"inventory gone":  {options{lists: []string{good}, apiDir: api, jobs: 1, clone: clone, inventory: filepath.Join(dir, "none")}, "", fs.ErrNotExist},
+		"inventory bad":   {options{lists: []string{good}, apiDir: api, jobs: 1, clone: clone, inventory: badInv}, "invalid character", nil},
+		"inventory empty": {options{lists: []string{good}, apiDir: api, jobs: 1, clone: clone, inventory: filepath.Join(filepath.Dir(badInv), "empty.json")}, "no repository in the inventory", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.o.corpus = t.TempDir()
 			var err error
 			safely(t, name, func() { err = run(&bytes.Buffer{}, tc.o) })
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want %q", err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.is != nil && !errors.Is(err, tc.is)) {
+				t.Fatalf("err = %v, want %q / %v", err, tc.want, tc.is)
+			}
+			if name == "list unreadable" {
+				// Reading a directory fails with a *fs.PathError on every OS (the
+				// OS words the cause); an error dropped by the scanner would read
+				// as an empty list instead.
+				var pe *fs.PathError
+				if !errors.As(err, &pe) || pe.Path != dir {
+					t.Fatalf("err = %v, want a *fs.PathError naming %s", err, dir)
+				}
 			}
 		})
 	}

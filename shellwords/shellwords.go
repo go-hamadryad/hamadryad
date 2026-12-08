@@ -143,17 +143,18 @@ func Split(s string) ([]string, error) {
 
 // nextSignificant returns the first byte of s at or after j once every
 // backslash-newline pair is removed (XCU 2.2.1: sh removes them before it
-// tokenises), and its offset in s. ok is false at the end of the input.
-// Every decision that looks at a neighbouring byte goes through it.
-func nextSignificant(s string, j int) (c byte, off int, ok bool) {
+// tokenises). ok is false at the end of the input. Every decision that looks at
+// a neighbouring byte goes through it. (It once also returned the byte's offset;
+// its only caller never read it, so it is gone.)
+func nextSignificant(s string, j int) (c byte, ok bool) {
 	for j < len(s) {
 		if s[j] == '\\' && j+1 < len(s) && s[j+1] == '\n' {
 			j += 2
 			continue
 		}
-		return s[j], j, true
+		return s[j], true
 	}
-	return 0, len(s), false
+	return 0, false
 }
 
 // dollarOpens reports whether the $ at s[i] opens a dollar-single-quote, a
@@ -162,7 +163,7 @@ func nextSignificant(s string, j int) (c byte, off int, ok bool) {
 // double quotes a $ before the closing quote is a plain dollar, and $' is
 // refused although sh reads it literally there (conservative).
 func dollarOpens(s string, i int, quoted bool) (byte, bool) {
-	c, _, ok := nextSignificant(s, i+1)
+	c, ok := nextSignificant(s, i+1)
 	return c, ok && (c == '\'' || c == '{' || c == '(' || (c == '"' && !quoted))
 }
 
