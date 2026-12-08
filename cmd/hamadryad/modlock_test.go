@@ -132,8 +132,8 @@ func TestModLockWaitsForTheHolderAndGivesUpWithItsContext(t *testing.T) {
 	root := t.TempDir()
 	pkg := t.TempDir()
 	first, err := acquireModLock(context.Background(), &bytes.Buffer{}, pkg, root)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || first == nil {
+		t.Fatalf("a free module lock must be taken: %v %v", first, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -269,7 +269,9 @@ func TestGenRefusesWhenItCannotGetTheModuleLockBeforeItsContextEnds(t *testing.T
 
 func TestModLockFailuresAreReturned(t *testing.T) {
 	isolateCache(t)
-	ctx := context.Background()
+	// Bounded: a failure wrongly waited on as a holder must fail, not hang.
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
 	pkg := t.TempDir()
 	if _, err := acquireModLock(ctx, &bytes.Buffer{}, pkg, filepath.Join(t.TempDir(), "missing")); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Error("a module root that does not exist has no identity: want the error")
