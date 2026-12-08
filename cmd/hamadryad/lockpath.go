@@ -66,7 +66,11 @@ var errNoCacheDir = errors.New("no cache directory")
 // two runs choosing different places would both hold "the" lock. Runs under
 // different cache directories are therefore not excluded, and a lock file of a
 // directory that is gone stays.
-func lockPath(dir string) (string, error) {
+func lockPath(dir string) (string, error) { return lockPathWith(dir, lockSuffix) }
+
+// lockPathWith is lockPath with the lock file's suffix given: the package lock
+// and the module lock of one directory are two files.
+func lockPathWith(dir, suffix string) (string, error) {
 	id, err := namedIdentity(dir)
 	if err != nil {
 		return "", err
@@ -82,5 +86,5 @@ func lockPath(dir string) (string, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", fmt.Errorf("gen: create the lock directory %s: %w", root, err)
 	}
-	return filepath.Join(root, id+lockSuffix), nil
+	return filepath.Join(root, id+suffix), nil
 }

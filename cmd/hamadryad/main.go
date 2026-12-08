@@ -198,6 +198,21 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	}
 	defer func() { err = errors.Join(err, lk.Release()) }()
 
+	// The packages of one module share go.mod and go.sum: take the module's turn
+	// (after the package lock, see acquireModLock) before any snapshot of them.
+	ctx, stop := interruptContext()
+	defer stop()
+	held := lk.files()
+	mod, merr := gen.ModuleRoot(dir)
+	if merr == nil {
+		ml, lerr := acquireModLock(ctx, mod)
+		if lerr != nil {
+			return lerr
+		}
+		defer func() { err = errors.Join(err, ml.Release()) }()
+		held = append(held, ml.files()...)
+	}
+
 	// A killed earlier run left the tables aside: they are the ones to keep.
 	if _, serr := os.Stat(tables); errors.Is(serr, os.ErrNotExist) {
 		if rerr := osRename(aside, tables); rerr == nil {
@@ -221,7 +236,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 		return err
 	}
 	keep = append(keep, prevTest)
-	if mod, merr := gen.ModuleRoot(dir); merr == nil {
+	if merr == nil {
 		for _, n := range []string{"go.mod", "go.sum"} {
 			s, serr := take(filepath.Join(mod, n))
 			if serr != nil {
@@ -231,9 +246,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 		}
 	}
 
-	ctx, stop := interruptContext()
-	defer stop()
-	ctx = context.WithValue(ctx, holdKey{}, lk.files())
+	ctx = context.WithValue(ctx, holdKey{}, held)
 	defer func() {
 		if err == nil {
 			if moved {
