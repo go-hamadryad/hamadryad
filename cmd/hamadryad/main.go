@@ -198,6 +198,23 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	}
 	defer func() { err = errors.Join(err, lk.Release()) }()
 
+	// The packages of one module share go.mod and go.sum: take the module's turn
+	// (after the package lock, see acquireModLock) before any snapshot of them.
+	ctx, stop := interruptContext()
+	defer stop()
+	mod, merr := gen.ModuleRoot(dir)
+	held := lk.files()
+	if merr == nil {
+		held = inheritable(held, mod)
+		ml, lerr := acquireModLock(ctx, errOut, dir, mod)
+		if lerr != nil {
+			return lerr
+		}
+		defer func() { err = errors.Join(err, ml.Release()) }()
+		// Not added to held: the child does not need it, and an orphan that
+		// inherited it would keep every other package's gen waiting.
+	}
+
 	// A killed earlier run left the tables aside: they are the ones to keep.
 	if _, serr := os.Stat(tables); errors.Is(serr, os.ErrNotExist) {
 		if rerr := osRename(aside, tables); rerr == nil {
@@ -221,7 +238,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 		return err
 	}
 	keep = append(keep, prevTest)
-	if mod, merr := gen.ModuleRoot(dir); merr == nil {
+	if merr == nil {
 		for _, n := range []string{"go.mod", "go.sum"} {
 			s, serr := take(filepath.Join(mod, n))
 			if serr != nil {
@@ -231,9 +248,7 @@ func generate(dir string, out, errOut *os.File) (err error) {
 		}
 	}
 
-	ctx, stop := interruptContext()
-	defer stop()
-	ctx = context.WithValue(ctx, holdKey{}, lk.files())
+	ctx = context.WithValue(ctx, holdKey{}, held)
 	defer func() {
 		if err == nil {
 			if moved {
@@ -293,6 +308,28 @@ func (l *heldLock) files() []*os.File {
 		return []*os.File{l.f, l.also}
 	}
 	return []*os.File{l.f}
+}
+
+// inheritable keeps, of the files gen holds, those a child may inherit without
+// stalling the module lock: the module lock of another package's gen is a flock
+// on the module ROOT directory, so a descriptor of that directory handed to an
+// orphaned update would keep every subpackage gen waiting for it. Such a
+// descriptor is dropped (and so is any that cannot be examined). Cache files
+// and the directories of other packages stay.
+func inheritable(files []*os.File, modRoot string) []*os.File {
+	mi, merr := os.Stat(modRoot)
+	var out []*os.File
+	for _, f := range files {
+		fi, err := f.Stat()
+		switch {
+		case err != nil:
+		case !fi.IsDir():
+			out = append(out, f)
+		case merr == nil && !os.SameFile(fi, mi):
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Release drops the lock(s) and closes the file(s). The lock file stays on disk.

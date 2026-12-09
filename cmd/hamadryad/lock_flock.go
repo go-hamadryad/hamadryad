@@ -110,6 +110,96 @@ func cacheLockUnsupported(err error) bool {
 		errors.Is(err, syscall.EBADF)
 }
 
+// tryModLock is one attempt at the module lock (see acquireModLock), built like
+// acquireGenLock so that it needs no user cache: the module root directory is
+// flocked, and the identity-keyed cache file (suffix modLockSuffix) as well when
+// there is a usable one, taken first. A cache that is unusable (no HOME, a
+// read-only cache, a file system without locks) is skipped; a file system that
+// cannot lock a directory leaves the cache file alone; neither usable is an
+// error. A holder on either is errLocked, after releasing what was taken.
+//
+// When the package directory is the module root, the package lock already holds
+// that directory, and a second flock of it would wait on ourselves: only the
+// cache file is taken then. The reverse (a gen on a subpackage holding the module
+// lock while a gen on the root package starts) is refused by the root's package
+// lock, which never waits, rather than made to wait.
+func tryModLock(pkgDir, modRoot string) (*heldLock, error) {
+	cache, cerr := moduleCacheFile(modRoot)
+	if cerr != nil {
+		if !cacheFileUnusable(cerr) && !cacheLockUnsupported(cerr) {
+			return nil, cerr
+		}
+		cache = nil
+	}
+	same, serr := sameDirectory(pkgDir, modRoot)
+	if serr != nil {
+		if cache != nil {
+			cache.Release()
+		}
+		return nil, serr
+	}
+	var d *os.File
+	var derr error
+	if !same {
+		d, derr = lockModuleDir(modRoot)
+	}
+	switch {
+	case derr == nil && d == nil && cache == nil:
+		return &heldLock{}, nil // the package lock holds the directory; no cache
+	case derr == nil && d == nil:
+		return cache, nil
+	case derr == nil && cache == nil:
+		return &heldLock{f: d}, nil
+	case derr == nil:
+		return &heldLock{f: d, also: cache.f}, nil
+	}
+	if dirLockUnsupported(derr) && cache != nil {
+		return cache, nil // this file system cannot lock a directory
+	}
+	if cache != nil {
+		cache.Release()
+	}
+	switch {
+	case errors.Is(derr, errLocked):
+		return nil, &lockedError{object: modRoot}
+	case dirLockUnsupported(derr):
+		return nil, cerr // nothing can lock here: say why the cache is unusable
+	}
+	return nil, fmt.Errorf("gen: lock %s: %w", modRoot, derr)
+}
+
+// lockModuleDir opens the module root read-only and flocks it.
+func lockModuleDir(modRoot string) (*os.File, error) {
+	f, err := osOpenFile(modRoot, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := dirLockFile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// sameDirectory reports that a and b are one directory (by identity).
+// A directory whose identity cannot be read is an error, not "another
+// directory": taking it for another one would flock the module root a second
+// time and wait on our own package lock.
+func sameDirectory(a, b string) (bool, error) {
+	ia, err := dirIdentityOf(a)
+	if err != nil {
+		return false, fmt.Errorf("gen: identify %s: %w", a, err)
+	}
+	ib, err := dirIdentityOf(b)
+	if err != nil {
+		return false, fmt.Errorf("gen: identify %s: %w", b, err)
+	}
+	return ia == ib, nil
+}
+
+// dirIdentityOf is dirIdentity (a seam for tests).
+var dirIdentityOf = dirIdentity
+
 // acquireGenLock locks the package directory itself: it opens dir read-only and
 // takes the flock(2) on that descriptor. A lock is on the open file, so its
 // identity is the inode: a case variant of the path, a symlink, a bind mount
