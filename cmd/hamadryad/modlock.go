@@ -50,9 +50,11 @@ func acquireModLock(ctx context.Context, errOut io.Writer, pkgDir, modRoot strin
 		if !errors.Is(err, errLocked) {
 			return nil, err
 		}
+		// The object actually held, so that lsof or fuser on it finds the holder.
 		name := modRoot
-		if p, perr := lockPathWith(modRoot, modLockSuffix); perr == nil {
-			name = p
+		var le *lockedError
+		if errors.As(err, &le) {
+			name = le.object
 		}
 		if !said {
 			said = true
@@ -65,6 +67,13 @@ func acquireModLock(ctx context.Context, errOut io.Writer, pkgDir, modRoot strin
 		}
 	}
 }
+
+// lockedError is errLocked naming the object the holder has locked: a lock file
+// or a directory.
+type lockedError struct{ object string }
+
+func (e *lockedError) Error() string { return e.object + " is locked" }
+func (e *lockedError) Unwrap() error { return errLocked }
 
 // moduleCacheFile takes the module's cache lock file (identity-keyed, suffix
 // modLockSuffix). A holder is errLocked; any other failure is returned with its
@@ -80,6 +89,9 @@ func moduleCacheFile(modRoot string) (*heldLock, error) {
 	}
 	if err := modLockFile(f); err != nil {
 		f.Close()
+		if errors.Is(err, errLocked) {
+			return nil, &lockedError{object: p}
+		}
 		return nil, fmt.Errorf("gen: lock %s: %w", p, err)
 	}
 	return &heldLock{f: f}, nil

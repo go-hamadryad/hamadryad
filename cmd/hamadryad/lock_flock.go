@@ -131,9 +131,16 @@ func tryModLock(pkgDir, modRoot string) (*heldLock, error) {
 		}
 		cache = nil
 	}
+	same, serr := sameDirectory(pkgDir, modRoot)
+	if serr != nil {
+		if cache != nil {
+			cache.Release()
+		}
+		return nil, serr
+	}
 	var d *os.File
 	var derr error
-	if !sameDirectory(pkgDir, modRoot) {
+	if !same {
 		d, derr = lockModuleDir(modRoot)
 	}
 	switch {
@@ -154,7 +161,7 @@ func tryModLock(pkgDir, modRoot string) (*heldLock, error) {
 	}
 	switch {
 	case errors.Is(derr, errLocked):
-		return nil, errLocked
+		return nil, &lockedError{object: modRoot}
 	case dirLockUnsupported(derr):
 		return nil, cerr // nothing can lock here: say why the cache is unusable
 	}
@@ -175,11 +182,23 @@ func lockModuleDir(modRoot string) (*os.File, error) {
 }
 
 // sameDirectory reports that a and b are one directory (by identity).
-func sameDirectory(a, b string) bool {
-	ia, erra := dirIdentity(a)
-	ib, errb := dirIdentity(b)
-	return erra == nil && errb == nil && ia == ib
+// A directory whose identity cannot be read is an error, not "another
+// directory": taking it for another one would flock the module root a second
+// time and wait on our own package lock.
+func sameDirectory(a, b string) (bool, error) {
+	ia, err := dirIdentityOf(a)
+	if err != nil {
+		return false, fmt.Errorf("gen: identify %s: %w", a, err)
+	}
+	ib, err := dirIdentityOf(b)
+	if err != nil {
+		return false, fmt.Errorf("gen: identify %s: %w", b, err)
+	}
+	return ia == ib, nil
 }
+
+// dirIdentityOf is dirIdentity (a seam for tests).
+var dirIdentityOf = dirIdentity
 
 // acquireGenLock locks the package directory itself: it opens dir read-only and
 // takes the flock(2) on that descriptor. A lock is on the open file, so its

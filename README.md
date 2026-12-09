@@ -309,6 +309,13 @@ first served: with three or more `gen`s, whichever polls first after a release g
 A `gen` on a subpackage holding the module lock makes a `gen` on the module's root package
 refuse (its package lock is the module root) instead of wait.
 
+On the module's root package, the package lock and the module lock would be the same
+directory, so the update is not handed the directory either, only the cache file
+`<identity>.genlock`. The cost: while `gen` runs the directory stays locked by `gen`
+itself, but an update orphaned by a killed `gen` is then covered only by that cache file,
+and by nothing when there is no usable cache (no `HOME`). A second `gen` on the root
+package can start beside such an orphan; it never makes a `gen` on a subpackage wait.
+
 - **Build tag.** Both generated files are `//go:build hamadryad`: without
   `-tags hamadryad`, or against upstream cobra, nothing changes.
 - **Staleness.** Each command's signature (a 64-bit hash of everything the default
