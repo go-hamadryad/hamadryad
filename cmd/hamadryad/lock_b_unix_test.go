@@ -126,3 +126,23 @@ func TestModLockRefusesWhenADirectoryIdentityCannotBeRead(t *testing.T) {
 		t.Fatalf("want a refusal naming the cause, not a wait: %v", err)
 	}
 }
+
+// Either directory failing is a refusal, and it names that directory.
+func TestSameDirectoryRefusesWhicheverIdentityFails(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	cause := errors.New("no identity")
+	old := dirIdentityOf
+	defer func() { dirIdentityOf = old }()
+	for _, bad := range []string{a, b} {
+		dirIdentityOf = func(d string) (string, error) {
+			if d == bad {
+				return "", cause
+			}
+			return old(d)
+		}
+		same, err := sameDirectory(a, b)
+		if same || !errors.Is(err, cause) || !strings.Contains(err.Error(), bad) {
+			t.Fatalf("failing %s: want a refusal naming it, got %v %v", bad, same, err)
+		}
+	}
+}
