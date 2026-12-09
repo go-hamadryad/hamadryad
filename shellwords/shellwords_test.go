@@ -193,20 +193,68 @@ func TestMaxInput(t *testing.T) {
 	}
 }
 
-func TestLinear(t *testing.T) {
-	for name, in := range map[string]string{
-		"one long word":  strings.Repeat("a", MaxInput),
-		"a space a ...":  strings.Repeat("a ", MaxInput/2),
-		"quoted words":   strings.Repeat(`"a" `, MaxInput/4),
-		"escapes":        strings.Repeat(`\a`, MaxInput/2),
-		"one long quote": `"` + strings.Repeat("a", MaxInput-2) + `"`,
-	} {
-		start := time.Now()
-		if _, err := safeSplit(t, name, in); err != nil {
-			t.Fatalf("%s: %v", name, err)
+// timeSplit returns the best of k timings of one Split of in. A batch of
+// calls is timed so that the batch lasts at least minBatch (a clock tick or a
+// scheduler pause would otherwise dominate a short input); the per-call time
+// of the fastest batch is returned. Machine load only ever adds time, so the
+// minimum over k is the least disturbed sample.
+func timeSplit(t *testing.T, name, in string, k int) time.Duration {
+	t.Helper()
+	const minBatch = time.Millisecond
+	reps := 1
+	best := time.Duration(1<<63 - 1)
+	for i := 0; i < k; i++ {
+		for {
+			start := time.Now()
+			for r := 0; r < reps; r++ {
+				if _, err := safeSplit(t, name, in); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			}
+			d := time.Since(start)
+			if d < minBatch {
+				reps *= 2
+				continue
+			}
+			if per := d / time.Duration(reps); per < best {
+				best = per
+			}
+			break
 		}
-		if d := time.Since(start); d > 100*time.Millisecond {
-			t.Errorf("%s: took %v, want well under 100ms", name, d)
+	}
+	return best
+}
+
+// TestLinear asserts that Split is linear in the input length, by a growth
+// ratio rather than a wall-clock bound, so it measures the algorithm and not
+// the load of the host. Each shape is built at n = MaxInput/8 and at 8n =
+// MaxInput; a linear Split takes about 8 times as long on the larger input, a
+// quadratic one about 64 times. The bound 24 sits between them (3x the linear
+// ratio, well under the quadratic one) and leaves room for cache effects.
+func TestLinear(t *testing.T) {
+	const (
+		small = MaxInput / 8
+		large = MaxInput
+		bound = 24.0
+		k     = 9
+	)
+	shapes := []struct {
+		name  string
+		build func(size int) string
+	}{
+		{"one long word", func(n int) string { return strings.Repeat("a", n) }},
+		{"a space a ...", func(n int) string { return strings.Repeat("a ", n/2) }},
+		{"quoted words", func(n int) string { return strings.Repeat(`"a" `, n/4) }},
+		{"escapes", func(n int) string { return strings.Repeat(`\a`, n/2) }},
+		{"one long quote", func(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }},
+	}
+	for _, s := range shapes {
+		ts := timeSplit(t, s.name, s.build(small), k)
+		tl := timeSplit(t, s.name, s.build(large), k)
+		ratio := float64(tl) / float64(ts)
+		t.Logf("%s: n=%v 8n=%v ratio %.1f", s.name, ts, tl, ratio)
+		if ratio > bound {
+			t.Errorf("%s: time grew %.1fx for 8x the input (%v -> %v), want under %.0fx (linear is about 8x)", s.name, ratio, ts, tl, bound)
 		}
 	}
 }
