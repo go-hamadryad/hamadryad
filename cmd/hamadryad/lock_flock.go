@@ -78,19 +78,24 @@ func acquireCacheFile(dir string) (*heldLock, error) {
 		}
 		return nil, err
 	}
-	// A holder's refusal names the package directory, which the other run locks as
-	// well; a lock failure's refusal names the cache file (below).
+	// Both a holder's refusal and a lock failure's name the cache file, the object
+	// that refused: lsof or fuser on it finds the holder, which since an update
+	// orphaned by a root-package gen holds this file and not the directory.
 	var lockErr error // the lock call's own failure, not a holder
-	l, err := lockWith(f, dir, func(f *os.File) error {
+	l, err := lockWith(f, p, func(f *os.File) error {
 		err := cacheLockFile(f)
 		if err != nil && !errors.Is(err, errLocked) {
 			lockErr = err
 		}
 		return err
 	})
+	var held *lockedError
 	switch {
+	case errors.As(err, &held):
+		// A holder: name the directory it works in and the file that refused.
+		return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in %s (%w; lsof or fuser on it names the holder)", dir, held)
 	case err == nil, lockErr == nil:
-		return l, err // taken, or a holder (its refusal names the directory)
+		return l, err // taken, or a failure that is not a lock's
 	case cacheLockUnsupported(lockErr):
 		// A cache on a file system that does not lock: acquireGenLock goes on with
 		// the directory flock alone if that works, and refuses if neither can lock.
