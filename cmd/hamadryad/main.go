@@ -373,7 +373,7 @@ func lockWith(f *os.File, path string, lock func(*os.File) error) (*heldLock, er
 	if err := lock(f); err != nil {
 		f.Close()
 		if errors.Is(err, errLocked) {
-			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%s is locked; lsof or fuser on it names the holder)", path)
+			return nil, fmt.Errorf("gen: another hamadryad gen, or a process it started, is running in this directory (%w; lsof or fuser on it names the holder)", &lockedError{object: path})
 		}
 		return nil, fmt.Errorf("gen: lock %s: %w", path, err)
 	}

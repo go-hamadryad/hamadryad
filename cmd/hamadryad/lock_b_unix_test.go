@@ -146,3 +146,64 @@ func TestSameDirectoryRefusesWhicheverIdentityFails(t *testing.T) {
 		}
 	}
 }
+
+// A refusal names the object that refused. An update orphaned by a root-package
+// gen holds the cache file and not the directory, so lsof or fuser on the
+// directory finds nothing: the refusal must name the cache file.
+func TestGenLockRefusalNamesTheCacheFileWhenItIsTheObjectHeld(t *testing.T) {
+	skipIfFcntlLocks(t)
+	isolateCache(t)
+	d := t.TempDir()
+	first, err := acquireGenLock(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Dup(int(first.also.Fd())) // the orphan keeps the cache file alone
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := os.NewFile(uintptr(fd), "orphan")
+	defer orphan.Close()
+	if err := first.Release(); err != nil {
+		t.Fatal(err)
+	}
+	l, err := acquireGenLock(d)
+	if err == nil {
+		l.Release()
+		t.Fatal("a second gen must be refused while the orphan holds the cache file")
+	}
+	cache, perr := lockPath(d)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	var held *lockedError
+	if !errors.As(err, &held) || held.object != cache {
+		t.Fatalf("want the refusal to name the cache file %s, got %v", cache, err)
+	}
+	if !strings.Contains(err.Error(), d) {
+		t.Fatalf("the refusal must still name the directory %s: %v", d, err)
+	}
+}
+
+// When the directory is what refused (no cache in use), it is the one named.
+func TestGenLockRefusalNamesTheDirectoryWhenItIsTheObjectHeld(t *testing.T) {
+	skipIfFcntlLocks(t)
+	for _, k := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+		t.Setenv(k, "")
+	}
+	d := t.TempDir()
+	f, err := lockModuleDir(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	l, err := acquireGenLock(d)
+	if err == nil {
+		l.Release()
+		t.Fatal("a second gen must be refused while the directory is locked")
+	}
+	var held *lockedError
+	if !errors.As(err, &held) || held.object != d {
+		t.Fatalf("want the refusal to name the directory %s, got %v", d, err)
+	}
+}
