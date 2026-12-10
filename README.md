@@ -22,8 +22,8 @@ against upstream so that nothing else changes.
 > `hamadryad gen`, which pre-builds the help and usage text only** (see below); the
 > command tree is still built at run time, and the compile-time tree is a later slice.
 > **The latest release is v0.16.3** (see "v0.8.0 to v0.16.3" below); no wall-time
-> speed-up over upstream cobra is claimed, and the start-up figures on this page are
-> allocation counts, not times. The rest of this page is the intent, not features that exist.
+> speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
+> are allocation counts, and the timings it quotes are within or near the A/A floor. The rest of this page is the intent, not features that exist.
 >
 > Differences from upstream cobra: on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
@@ -113,8 +113,9 @@ Design, versioning and what to do when `replace` is not possible (a versioned
 
 ## v0.8.0 to v0.16.3
 
-Release notes: <https://github.com/go-hamadryad/hamadryad/releases>. Each line is the
-release's own title; details of `gen` are in the section below.
+Release notes: <https://github.com/go-hamadryad/hamadryad/releases>. Each line
+summarises that release's "What's Changed" entries; details of `gen` are in the section
+below.
 
 - **v0.8.0** ([#38](https://github.com/go-hamadryad/hamadryad/pull/38)): `hamadryad gen`
   generates for the cobra the CLI actually imports.
