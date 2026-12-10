@@ -23,8 +23,9 @@ against upstream so that nothing else changes.
 > command tree is still built at run time, and the compile-time tree is a later slice.
 > **The latest release is v0.16.3** (see "v0.8.0 to v0.16.3" below); no wall-time
 > speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
-> are allocation counts, which are exact; the timings it quotes were measured on a loaded
-> shared machine and are not the accepted #28 wall-time verdict against cobra. The rest of this page is the intent, not features that exist.
+> are allocation counts, which are exact; the timings it quotes come from one-core
+> GitHub-hosted CI runs (the first measurements of #28) and are not the accepted #28
+> wall-time verdict, which needs startbench on fractal with A/A and perf stat. The rest of this page is the intent, not features that exist.
 >
 > Differences from upstream cobra: on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
