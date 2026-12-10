@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.6.0 fewer start-up allocations](https://img.shields.io/badge/status-v0.6.0%20fewer%20start--up%20allocations-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.16.3](https://img.shields.io/badge/status-v0.16.3-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -21,7 +21,9 @@ against upstream so that nothing else changes.
 > stdout, stderr, error, command run and hook order compared). **v0.3.0 adds
 > `hamadryad gen`, which pre-builds the help and usage text only** (see below); the
 > command tree is still built at run time, and the compile-time tree is a later slice.
-> The rest of this page is the intent, not features that exist.
+> **The latest release is v0.16.3** (see "v0.8.0 to v0.16.3" below); no wall-time
+> speed-up over upstream cobra is claimed, and the start-up figures on this page are
+> allocation counts, not times. The rest of this page is the intent, not features that exist.
 >
 > Differences from upstream cobra: on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
@@ -108,6 +110,40 @@ replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag
 
 Design, versioning and what to do when `replace` is not possible (a versioned
 `go install pkg@version`): [design/drop-in-modules.md](design/drop-in-modules.md).
+
+## v0.8.0 to v0.16.3
+
+Release notes: <https://github.com/go-hamadryad/hamadryad/releases>. Each line is the
+release's own title; details of `gen` are in the section below.
+
+- **v0.8.0** ([#38](https://github.com/go-hamadryad/hamadryad/pull/38)): `hamadryad gen`
+  generates for the cobra the CLI actually imports.
+- **v0.9.0** ([#41](https://github.com/go-hamadryad/hamadryad/pull/41)): `cobra` drops its
+  package-level regexp.
+- **v0.10.0** ([#39](https://github.com/go-hamadryad/hamadryad/pull/39)): new package
+  `shellwords`, a POSIX word splitter for cobra's `SetArgs` (see above).
+- **v0.11.0** ([#43](https://github.com/go-hamadryad/hamadryad/pull/43)): `hamadryad gen`
+  kills the whole process tree on interrupt and locks with the kernel.
+- **v0.12.0** ([#40](https://github.com/go-hamadryad/hamadryad/pull/40)) and **v0.13.0**
+  ([#42](https://github.com/go-hamadryad/hamadryad/pull/42)): new package `flagtypes`, enum
+  and union flag values for pflag and cobra (see above); v0.13.0 makes a wrapped `Skip`
+  fail closed and names a union form once.
+- **v0.14.0** ([#44](https://github.com/go-hamadryad/hamadryad/pull/44)): `gen` keeps its
+  lock file out of the package directory.
+- **v0.15.0** ([#45](https://github.com/go-hamadryad/hamadryad/pull/45)): `gen` always takes
+  the cache-file lock together with the directory `flock`; the Windows 128-bit id falls
+  back only on "unsupported". **v0.15.1**
+  ([#46](https://github.com/go-hamadryad/hamadryad/pull/46),
+  [#47](https://github.com/go-hamadryad/hamadryad/pull/47)): comment, README and help-text
+  tidy, and four LOW review findings cleared.
+- **v0.16.0** ([#48](https://github.com/go-hamadryad/hamadryad/pull/48)): `gen` sends SIGTERM
+  to the process group before SIGKILL; a Job Object on Windows.
+- **v0.16.1** ([#49](https://github.com/go-hamadryad/hamadryad/pull/49)): a module-wide lock
+  so two packages of one module take turns.
+- **v0.16.2** ([#50](https://github.com/go-hamadryad/hamadryad/pull/50)): a `gen` refusal
+  names the object that refused.
+- **v0.16.3** ([#51](https://github.com/go-hamadryad/hamadryad/pull/51)): the `shellwords`
+  `TestLinear` test asserts a growth ratio, not a wall-clock bound.
 
 ## v0.5.0 to v0.6.0
 
