@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os/exec"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -193,20 +194,112 @@ func TestMaxInput(t *testing.T) {
 	}
 }
 
-func TestLinear(t *testing.T) {
-	for name, in := range map[string]string{
-		"one long word":  strings.Repeat("a", MaxInput),
-		"a space a ...":  strings.Repeat("a ", MaxInput/2),
-		"quoted words":   strings.Repeat(`"a" `, MaxInput/4),
-		"escapes":        strings.Repeat(`\a`, MaxInput/2),
-		"one long quote": `"` + strings.Repeat("a", MaxInput-2) + `"`,
-	} {
-		start := time.Now()
+// minBatch is how long a timed batch of Split calls lasts at least, at each
+// size: long enough that a scheduler pause or one garbage collection is a
+// small part of it.
+const minBatch = 10 * time.Millisecond
+
+// maxBatchAlloc bounds what one batch allocates: the collector is off while
+// timing, so a batch's garbage stays until the runtime.GC before the next.
+const maxBatchAlloc = 256 << 20
+
+// batch times reps calls of Split on in and returns the time per call. The
+// collection that clears the garbage of the batches so far runs before the
+// timer, for the large input only: the small batches are cheap to leave.
+func batch(t *testing.T, name, in string, reps int, gc bool) time.Duration {
+	t.Helper()
+	if gc {
+		runtime.GC()
+	}
+	start := time.Now()
+	for r := 0; r < reps; r++ {
 		if _, err := safeSplit(t, name, in); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if d := time.Since(start); d > 100*time.Millisecond {
-			t.Errorf("%s: took %v, want well under 100ms", name, d)
+	}
+	return time.Since(start) / time.Duration(reps)
+}
+
+// calibrate returns the number of calls that makes a batch last minBatch,
+// lowered so that the batch allocates at most maxBatchAlloc.
+func calibrate(t *testing.T, name, in string) int {
+	t.Helper()
+	reps := 1
+	for {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		for r := 0; r < reps; r++ {
+			if _, err := safeSplit(t, name, in); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		elapsed := time.Since(start)
+		runtime.ReadMemStats(&after)
+		if elapsed >= minBatch {
+			if perCall := int((after.TotalAlloc - before.TotalAlloc) / uint64(reps)); perCall > 0 {
+				reps = max(1, min(reps, maxBatchAlloc/perCall))
+			}
+			return reps
+		}
+		reps *= 2
+	}
+}
+
+// TestLinear asserts that Split is linear in the input length, by a growth
+// ratio rather than a wall-clock bound, so it measures the algorithm and not
+// the load of the host. Each shape is built at MaxInput/128 and at MaxInput,
+// a size factor f = 128. A linear Split takes about f times as long on the
+// larger input, a quadratic one about f^2 = 16384 times. The bound, 535, is
+// the geometric mean of the largest linear ratio measured (220.4 in 30 runs)
+// and the smallest ratio of a quadratic injection (1300.5: a strings.Contains
+// of the prefix every 256 bytes, in the main loop and in the double-quote
+// loop, 3 runs each). The quotients are 2.43 on each side. They were measured
+// at a 1-minute load of 50 to 110, a worst case CI does not see; a quiet host
+// has smaller noise. A growth well below n^1.4 is not caught.
+// Small and large batches alternate, so a burst of load hits both sizes
+// alike, and each size keeps its fastest batch: load only ever adds time.
+// Race instrumentation is not a property of the algorithm and adds noise of
+// its own, so the test does not run under it. The collector is off while the
+// test runs, and runs before each large batch instead: Split allocates, and a
+// collection during the large input costs more than during the small one (a
+// larger live heap), which would inflate the ratio. Each batch allocates at
+// most maxBatchAlloc (256 MiB), so memory stays bounded. Each size is
+// calibrated once per shape.
+func TestLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("timing ratios are not meaningful under the race detector")
+	}
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	const (
+		factor = 128
+		small  = MaxInput / factor
+		large  = MaxInput
+		bound  = 535.0 // geometric mean of the measured linear maximum and quadratic minimum
+		k      = 9
+	)
+	shapes := []struct {
+		name  string
+		build func(size int) string
+	}{
+		{"one long word", func(n int) string { return strings.Repeat("a", n) }},
+		{"a space a ...", func(n int) string { return strings.Repeat("a ", n/2) }},
+		{"quoted words", func(n int) string { return strings.Repeat(`"a" `, n/4) }},
+		{"escapes", func(n int) string { return strings.Repeat(`\a`, n/2) }},
+		{"one long quote", func(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }},
+	}
+	for _, s := range shapes {
+		in, big := s.build(small), s.build(large)
+		rs, rl := calibrate(t, s.name, in), calibrate(t, s.name, big)
+		ts, tl := time.Duration(1<<63-1), time.Duration(1<<63-1)
+		for i := 0; i < k; i++ {
+			ts = min(ts, batch(t, s.name, in, rs, false))
+			tl = min(tl, batch(t, s.name, big, rl, true))
+		}
+		ratio := float64(tl) / float64(ts)
+		t.Logf("%s: n=%v %dn=%v ratio %.1f", s.name, ts, factor, tl, ratio)
+		if ratio > bound {
+			t.Errorf("%s: time grew %.1fx for %dx the input (%v -> %v), want under %.0fx (linear is about %d)", s.name, ratio, factor, ts, tl, bound, factor)
 		}
 	}
 }
