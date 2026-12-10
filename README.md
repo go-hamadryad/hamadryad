@@ -23,7 +23,8 @@ against upstream so that nothing else changes.
 > command tree is still built at run time, and the compile-time tree is a later slice.
 > **The latest release is v0.16.3** (see "v0.8.0 to v0.16.3" below); no wall-time
 > speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
-> are allocation counts, and the timings it quotes are within or near the A/A floor. The rest of this page is the intent, not features that exist.
+> are allocation counts, which are exact; the timings it quotes were measured on a loaded
+> shared machine and are not the accepted #28 wall-time verdict against cobra. The rest of this page is the intent, not features that exist.
 >
 > Differences from upstream cobra: on Windows the "started by Explorer" check
 > is ours (`syscall`) instead of the `mousetrap` module, so the module keeps zero
@@ -139,8 +140,8 @@ below.
   tidy, and four LOW review findings cleared.
 - **v0.16.0** ([#48](https://github.com/go-hamadryad/hamadryad/pull/48)): `gen` sends SIGTERM
   to the process group before SIGKILL; a Job Object on Windows.
-- **v0.16.1** ([#49](https://github.com/go-hamadryad/hamadryad/pull/49)): a module-wide lock
-  so two packages of one module take turns.
+- **v0.16.1** ([#49](https://github.com/go-hamadryad/hamadryad/pull/49)): `hamadryad gen` takes a
+  module-wide lock so two packages of one module take turns.
 - **v0.16.2** ([#50](https://github.com/go-hamadryad/hamadryad/pull/50)): a `gen` refusal
   names the object that refused.
 - **v0.16.3** ([#51](https://github.com/go-hamadryad/hamadryad/pull/51)): the `shellwords`
