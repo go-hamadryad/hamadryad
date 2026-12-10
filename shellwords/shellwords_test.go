@@ -193,50 +193,66 @@ func TestMaxInput(t *testing.T) {
 	}
 }
 
-// timeSplit returns the best of k timings of one Split of in. A batch of
-// calls is timed so that the batch lasts at least minBatch (a clock tick or a
-// scheduler pause would otherwise dominate a short input); the per-call time
-// of the fastest batch is returned. Machine load only ever adds time, so the
-// minimum over k is the least disturbed sample.
-func timeSplit(t *testing.T, name, in string, k int) time.Duration {
+// minBatch is how long a timed batch of Split calls lasts at least, at each
+// size: long enough that a scheduler pause or one garbage collection is a
+// small part of it.
+const minBatch = 10 * time.Millisecond
+
+// batch times reps calls of Split on in and returns the time per call.
+func batch(t *testing.T, name, in string, reps int) time.Duration {
 	t.Helper()
-	const minBatch = time.Millisecond
-	reps := 1
-	best := time.Duration(1<<63 - 1)
-	for i := 0; i < k; i++ {
-		for {
-			start := time.Now()
-			for r := 0; r < reps; r++ {
-				if _, err := safeSplit(t, name, in); err != nil {
-					t.Fatalf("%s: %v", name, err)
-				}
-			}
-			d := time.Since(start)
-			if d < minBatch {
-				reps *= 2
-				continue
-			}
-			if per := d / time.Duration(reps); per < best {
-				best = per
-			}
-			break
+	start := time.Now()
+	for r := 0; r < reps; r++ {
+		if _, err := safeSplit(t, name, in); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	return best
+	return time.Since(start) / time.Duration(reps)
+}
+
+// calibrate returns the number of calls that makes a batch last minBatch.
+func calibrate(t *testing.T, name, in string) int {
+	t.Helper()
+	reps := 1
+	for {
+		start := time.Now()
+		for r := 0; r < reps; r++ {
+			if _, err := safeSplit(t, name, in); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if time.Since(start) >= minBatch {
+			return reps
+		}
+		reps *= 2
+	}
 }
 
 // TestLinear asserts that Split is linear in the input length, by a growth
 // ratio rather than a wall-clock bound, so it measures the algorithm and not
 // the load of the host. Each shape is built at n = MaxInput/8 and at 8n =
-// MaxInput; a linear Split takes about 8 times as long on the larger input, a
-// quadratic one about 64 times. The bound 24 sits between them (3x the linear
-// ratio, well under the quadratic one) and leaves room for cache effects.
+// MaxInput. A linear Split takes about 8 times as long on the larger input and
+// a quadratic one about 64 times (more once the larger input leaves the
+// cache). The bound 32 tolerates a linear Split that is up to 4x slower per
+// byte at MaxInput than at MaxInput/8 (cache misses, garbage collection; the
+// highest linear ratio measured under a machine load of 40 is in the PR), and
+// catches a step that makes the cost grow like n^2 (64, measured 41 to 200
+// with an injected quadratic step); a growth below n^1.67 (32) is not caught.
+// Small and large batches alternate, so
+// a burst of load hits both sizes alike, and each size keeps its fastest
+// batch: load only ever adds time. Race instrumentation is not a property of
+// the algorithm and adds noise of its own, so the test does not run under it.
 func TestLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("timing ratios are not meaningful under the race detector")
+	}
 	const (
 		small = MaxInput / 8
 		large = MaxInput
-		bound = 24.0
+		bound = 32.0
 		k     = 9
+		// attempts is how many rounds of k batches may be run.
+		attempts = 3
 	)
 	shapes := []struct {
 		name  string
@@ -249,9 +265,24 @@ func TestLinear(t *testing.T) {
 		{"one long quote", func(n int) string { return `"` + strings.Repeat("a", n-2) + `"` }},
 	}
 	for _, s := range shapes {
-		ts := timeSplit(t, s.name, s.build(small), k)
-		tl := timeSplit(t, s.name, s.build(large), k)
-		ratio := float64(tl) / float64(ts)
+		in, big := s.build(small), s.build(large)
+		rs, rl := calibrate(t, s.name, in), calibrate(t, s.name, big)
+		ts, tl := time.Duration(1<<63-1), time.Duration(1<<63-1)
+		// Rounds of k alternating batches go on, keeping the fastest batch
+		// of each size, until the ratio is within the bound or attempts run
+		// out: a burst of load that slowed one size only is outlasted, while
+		// a real quadratic step stays above the bound in every round.
+		var ratio float64
+		for a := 0; a < attempts; a++ {
+			for i := 0; i < k; i++ {
+				ts = min(ts, batch(t, s.name, in, rs))
+				tl = min(tl, batch(t, s.name, big, rl))
+			}
+			ratio = float64(tl) / float64(ts)
+			if ratio <= bound {
+				break
+			}
+		}
 		t.Logf("%s: n=%v 8n=%v ratio %.1f", s.name, ts, tl, ratio)
 		if ratio > bound {
 			t.Errorf("%s: time grew %.1fx for 8x the input (%v -> %v), want under %.0fx (linear is about 8x)", s.name, ratio, ts, tl, bound)
