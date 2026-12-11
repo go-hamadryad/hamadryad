@@ -24,7 +24,8 @@ against upstream so that nothing else changes.
 > **The latest release is v0.16.3** (see "v0.8.0 to v0.16.3" below); no wall-time
 > speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
 > are allocation counts, which are exact; the timings it quotes come from one-core
-> GitHub-hosted CI runs, each with its own A/A floor, and are not the accepted #28
+> GitHub-hosted CI runs (the hamadryad runs each with their own A/A floor; the fwimg
+> starting study in "Why" has two runs and no A/A control), and are not the accepted #28
 > wall-time verdict, which needs startbench on fractal (Zen 4) with A/A and perf stat. The rest of this page is the intent, not features that exist.
 >
 > Differences from upstream cobra: on Windows the "started by Explorer" check
@@ -445,7 +446,8 @@ description structures, it is worth it.
 
 The starting measurement is
 [go-binfmt/fwimg pull request 41](https://github.com/go-binfmt/fwimg/pull/41) (CI
-run 46268832402, job `write-ab`, one core, medians of 400 rounds, two runs): the
+run 46268832402, job `write-ab`, `taskset -c 0`, medians of 400 rounds, two plain
+runs, no A/A control): the
 command line of `fwimg` costs 290 and 300 µs (`fwimg --version` minus `cobra-only`,
 no I/O), against 40 and 60 µs for a bare cobra root, and 70 µs for the whole
 conversion. What that study did **not** establish is how much of the 290 to 300 µs
