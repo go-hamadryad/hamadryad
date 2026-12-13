@@ -294,6 +294,38 @@ func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 	}
 }
 
+// The default route builds the tables unless -tags hamadryad_notables; the
+// drop-in route stays opt-in, upstream cobra having no RegisterPrebuilt.
+func TestBuildConstraintPerRoute(t *testing.T) {
+	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc"}
+	for _, tc := range []struct{ path, want, bad, advice string }{
+		{HamadryadPath, "//go:build !hamadryad_notables\n", "//go:build hamadryad\n", "without -tags hamadryad_notables"},
+		{CobraPath, "//go:build hamadryad\n", "hamadryad_notables", "with -tags hamadryad"},
+	} {
+		src, err := Source(p, "main", tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, s := range map[string]string{"tables": string(src), "test": string(TestSource("main", tc.path))} {
+			if !strings.Contains(s, tc.want) || strings.Contains(s, tc.bad) {
+				t.Errorf("%s file for %s: want %q, not %q in\n%s", name, tc.path, tc.want, tc.bad, s)
+			}
+		}
+		if got := buildAdvice(tc.path); !strings.Contains(got, tc.advice) {
+			t.Errorf("advice for %s = %q, want %q", tc.path, got, tc.advice)
+		}
+	}
+}
+
+func TestNoTablesMessage(t *testing.T) {
+	if got := noTablesMessage(pkgDir(t)); !strings.Contains(got, "without -tags hamadryad_notables") {
+		t.Errorf("default route: %q", got)
+	}
+	if got := noTablesMessage(filepath.Join(t.TempDir(), "nope")); !strings.Contains(got, "run hamadryad gen (") {
+		t.Errorf("unreadable dir: %q", got)
+	}
+}
+
 func TestPackageOf(t *testing.T) {
 	d := pkgDir(t)
 	pkg, err := PackageOf(d)
