@@ -48,7 +48,7 @@ func pkgDir(t *testing.T) string {
 func stubDeps(t *testing.T, deps []string, err error) {
 	t.Helper()
 	old := listDeps
-	listDeps = func(string) ([]string, error) { return deps, err }
+	listDeps = func(string, string) ([]string, error) { return deps, err }
 	t.Cleanup(func() { listDeps = old })
 }
 
@@ -90,11 +90,13 @@ func TestCobraPathOfFallsBackToTheDependencies(t *testing.T) {
 func TestListDepsRunsGoList(t *testing.T) {
 	d := pkgDir(t)
 	os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n\nimport _ \"fmt\"\n\nfunc main() {}\n"), 0o644)
-	deps, err := listDeps(d)
-	if err != nil || !strings.Contains(strings.Join(deps, " "), "fmt") {
-		t.Fatalf("%v %v", deps, err)
+	for _, tags := range []string{"", "hamadryad"} {
+		deps, err := listDeps(d, tags)
+		if err != nil || !strings.Contains(strings.Join(deps, " "), "fmt") {
+			t.Fatalf("%q: %v %v", tags, deps, err)
+		}
 	}
-	if _, err := listDeps(filepath.Join(d, "nope")); err == nil {
+	if _, err := listDeps(filepath.Join(d, "nope"), ""); err == nil {
 		t.Fatal("a missing directory must fail")
 	}
 }
@@ -267,9 +269,9 @@ func TestInputHashWhenTheWorkingDirectoryIsGone(t *testing.T) {
 
 func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc", Commands: []cobra.PrebuiltCommand{{Path: "tool", Sig: 0xdeadbeef, Help: "h \"q\"\n", Usage: "u\t\n"}}}
-	src, err := Source(p, "main", CobraPath)
+	src, err := Source(p, "main", CobraPath, optIn)
 	if err == nil {
-		if h, herr := Source(p, "main", HamadryadPath); herr != nil || !strings.Contains(string(h), `"`+HamadryadPath+`"`) || strings.Contains(string(h), "spf13") {
+		if h, herr := Source(p, "main", HamadryadPath, optOut); herr != nil || !strings.Contains(string(h), `"`+HamadryadPath+`"`) || strings.Contains(string(h), "spf13") {
 			t.Fatalf("%v\n%s", herr, h)
 		}
 		if ht := string(TestSource("main", HamadryadPath)); !strings.Contains(ht, `"`+HamadryadPath+`/gen"`) || strings.Contains(ht, "spf13") {
@@ -291,6 +293,77 @@ func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 	ts := string(TestSource("main", CobraPath))
 	if _, err := parser.ParseFile(token.NewFileSet(), "x_test.go", ts, parser.AllErrors); err != nil || !strings.Contains(ts, `"github.com/spf13/cobra/gen"`) || !strings.Contains(ts, "//go:build hamadryad") {
 		t.Fatalf("%v\n%s", err, ts)
+	}
+}
+
+// The generated test is opt-in (`//go:build hamadryad`) on BOTH routes: its
+// input hash covers go.mod and go.sum, so tagless it would go red on every
+// dependency bump. The tables file is on by default only on the default route.
+func TestBuildConstraintPerRoute(t *testing.T) {
+	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc"}
+	for _, tc := range []struct {
+		path, tables, advice string
+	}{
+		{HamadryadPath, "//go:build !hamadryad_notables\n", "do not build with -tags hamadryad_notables"},
+		{CobraPath, "//go:build hamadryad\n", "build with -tags hamadryad"},
+	} {
+		src, err := Source(p, "main", tc.path, map[string]string{HamadryadPath: optOut, CobraPath: optIn}[tc.path])
+		if err != nil || !strings.Contains(string(src), tc.tables) {
+			t.Errorf("tables for %s: want %q in\n%s (%v)", tc.path, tc.tables, src, err)
+		}
+		ts := string(TestSource("main", tc.path))
+		if !strings.Contains(ts, "//go:build hamadryad\n") || strings.Contains(ts, "hamadryad_notables") {
+			t.Errorf("test file for %s must be opt-in in\n%s", tc.path, ts)
+		}
+		if got := buildAdvice(tc.path); !strings.Contains(got, tc.advice) {
+			t.Errorf("advice for %s = %q, want %q", tc.path, got, tc.advice)
+		}
+	}
+}
+
+// The tables file is on by default only when the route resolves to
+// HamadryadPath both tagless and under -tags hamadryad.
+func TestTablesConstraint(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n\nimport _ \"example.com/app/cli\"\n\nfunc main() {}\n"), 0o644)
+	old := listDeps
+	t.Cleanup(func() { listDeps = old })
+	byTag := func(bare, tagged string, err error) {
+		listDeps = func(_, tags string) ([]string, error) {
+			if tags == "" {
+				return []string{bare}, err
+			}
+			return []string{tagged}, nil
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		bare, tag  string
+		err        error
+		cobraPath  string
+		want       string
+		whyContain string
+	}{
+		{"default route both ways", HamadryadPath, HamadryadPath, nil, HamadryadPath, optOut, ""},
+		{"switches cobra by tag", CobraPath, HamadryadPath, nil, HamadryadPath, optIn, "builds against " + CobraPath},
+		{"tagless unresolvable", "fmt", HamadryadPath, nil, HamadryadPath, optIn, "cannot be resolved"},
+		{"go list fails tagless", "", HamadryadPath, errors.New("boom"), HamadryadPath, optIn, "boom"},
+		{"drop-in route", HamadryadPath, CobraPath, nil, CobraPath, optIn, ""},
+	} {
+		byTag(tc.bare, tc.tag, tc.err)
+		got, why := TablesConstraint(d, tc.cobraPath)
+		if got != tc.want || (tc.whyContain == "") != (why == "") || !strings.Contains(why, tc.whyContain) {
+			t.Errorf("%s: %q, %q", tc.name, got, why)
+		}
+	}
+}
+
+func TestNoTablesMessage(t *testing.T) {
+	if got := noTablesMessage(pkgDir(t)); !strings.Contains(got, "do not build with -tags hamadryad_notables") {
+		t.Errorf("default route: %q", got)
+	}
+	if got := noTablesMessage(filepath.Join(t.TempDir(), "nope")); !strings.Contains(got, "run hamadryad gen (") {
+		t.Errorf("unreadable dir: %q", got)
 	}
 }
 
