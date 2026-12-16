@@ -2,6 +2,7 @@ package pflag
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -259,7 +260,10 @@ func FuzzPlanNeverChangesTheSet(f *testing.F) {
 			fs := NewFlagSet("p", ContinueOnError)
 			fs.SetOutput(&strings.Builder{})
 			defer func() { s = dump(fs) + s }()
-			for i := 0; i < int(n)%48; i++ {
+			if n >= 128 { // a flag merged in from another set, as cobra does
+				fs.AddFlag(&Flag{Name: "merged", Value: new(boolValue)})
+			}
+			for i := 0; i < int(n%128)%48; i++ {
 				short := ""
 				if i < len(shorts) && shorts[i] < 0x80 {
 					short = shorts[i : i+1]
@@ -356,4 +360,20 @@ func TestPlansRegisterConcurrently(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// A corrupt negative Cap on a set that already holds a (merged) flag: the
+// subtraction Cap - len must not wrap into a huge positive growth (the plan is
+// exported through RegisterPlans and promises to change only allocations).
+func TestPlanNegativeCapAfterMergedFlag(t *testing.T) {
+	for _, c := range []int{math.MinInt, math.MinInt + 1, -1, 0} {
+		withPlans(t, []flagPlan{{Set: "p", First: "f0", Cap: c}})
+		fs := NewFlagSet("p", ContinueOnError)
+		fs.AddFlag(&Flag{Name: "merged", Value: new(boolValue)}) // merged in, as cobra does
+		fs.Bool("f0", false, "u")
+		fs.Bool("f1", false, "u")
+		if len(fs.formal) != 3 {
+			t.Fatalf("Cap %d: %d flags", c, len(fs.formal))
+		}
+	}
 }

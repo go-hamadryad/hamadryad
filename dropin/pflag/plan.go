@@ -103,7 +103,9 @@ func lookupPlan(set, first string) (flagPlan, bool) {
 func (f *FlagSet) usePlan(first NormalizedName) {
 	f.planTried = true
 	p, ok := lookupPlan(f.name, string(first))
-	if !ok || p.Cap > maxPlanCap {
+	// p.Cap < 1 is NOT redundant with need > 0 below: Cap - len wraps for
+	// Cap = math.MinInt once the set holds a merged flag, and slices.Grow panics.
+	if !ok || p.Cap < 1 || p.Cap > maxPlanCap {
 		return
 	}
 	if need := p.Cap - len(f.formal); need > 0 {
