@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.16.3](https://img.shields.io/badge/status-v0.16.3-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.18.0](https://img.shields.io/badge/status-v0.18.0-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -21,7 +21,8 @@ against upstream so that nothing else changes.
 > stdout, stderr, error, command run and hook order compared). **v0.3.0 adds
 > `hamadryad gen`, which pre-builds the help and usage text only** (see below); the
 > command tree is still built at run time, and the compile-time tree is a later slice.
-> **The latest release is v0.16.3** (see "v0.8.0 to v0.16.3" below); no wall-time
+> **The latest release is v0.18.0** (see "v0.8.0 to v0.18.0" below, and the upgrade
+> note under "Flag plans": rerun `hamadryad gen`); no wall-time
 > speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
 > are allocation counts, which are exact; the timings it quotes come from one-core
 > GitHub-hosted CI runs (the hamadryad runs each with their own A/A floor; the fwimg
@@ -114,7 +115,7 @@ replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag
 Design, versioning and what to do when `replace` is not possible (a versioned
 `go install pkg@version`): [design/drop-in-modules.md](design/drop-in-modules.md).
 
-## v0.8.0 to v0.16.3
+## v0.8.0 to v0.18.0
 
 Release notes: <https://github.com/go-hamadryad/hamadryad/releases>. Each line
 summarises that release's "What's Changed" entries; details of `gen` are in the section
@@ -148,8 +149,21 @@ below.
   names the object that refused.
 - **v0.16.3** ([#51](https://github.com/go-hamadryad/hamadryad/pull/51)): the `shellwords`
   `TestLinear` test asserts a growth ratio, not a wall-clock bound.
+- **v0.17.0** ([#54](https://github.com/go-hamadryad/hamadryad/pull/54)): the pre-built
+  tables are on by default on the default route; `-tags hamadryad_notables` switches them
+  off (see "`hamadryad gen`" below).
+- **v0.18.0** ([#56](https://github.com/go-hamadryad/hamadryad/pull/56)): flag plans,
+  slices S1/S2 of `design/compile-time-tree.md` (next section). **A MINOR, breaking
+  release: rerun `hamadryad gen` or your generated test fails.**
 
-## Flag plans (unreleased)
+## Flag plans (v0.18.0)
+
+**Upgrading to v0.18.0: rerun `hamadryad gen`.** Below v1 a breaking change is a MINOR
+release. The generated tables now hold plans, and the generated test compares them with
+the live command tree, so a consumer that upgrades without regenerating sees that test
+fail. A binary whose tables hold no `Plans` behaves exactly as before. The tables
+themselves have been on by default since v0.17.0; `-tags hamadryad_notables` is the
+opt-out, and the plans follow the same build constraint as the tables.
 
 `hamadryad gen` now also records, for every flag set of the tree, how many flags
 the set holds in total (`Plans` in the generated file, `cobra.FlagPlan`). At run
@@ -180,6 +194,17 @@ What the plans add on top of the tables is the removal of the list growths: 13
 allocations on the large tree's build, 3 on stamp's, 2 on lz4c's. Plans alone,
 without tables, give 92, 114, 492, 118, 20 and 43 on the fwimg and stamp rows.
 Wall time is not measured here.
+
+On the real fwimg pilot (`testing.AllocsPerRun`, exact, with tables;
+[#56](https://github.com/go-hamadryad/hamadryad/pull/56)), the `RootCmd` build goes
+from 111 to 98 allocations and `RootCmd` + `--help` from 198 to 185. **There is no
+wall-time verdict**: on `--help` and `--version` (linux/amd64, startbench, 3
+byte-identical copies, A/A floor 13.9 and 14.3 µs, about 1.4 % of the medians) the
+combined verdict is "not measurable" in every run: a few single copies read +1.5 to
+1.9 % slower, but no run has all three copies agreeing. v0.18.0 is an allocation
+reduction that costs no measurable wall time; it is not a speed-up. The tables are on
+by default on the import-path (`cobra`) route; the drop-in route still needs
+`-tags hamadryad`.
 
 Package initialisation on a real binary (`GODEBUG=inittrace=1`, lz4c with tables
 and plans): `init main` 0 allocations, `init github.com/spf13/cobra` 12 (856 B),
