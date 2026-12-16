@@ -136,7 +136,9 @@ func TestExportedSurfaceMatchesUpstream(t *testing.T) {
 	}
 	// The other direction: nothing exported that upstream lacks, unless it is
 	// listed here with the reason. A stale entry fails as well.
-	extras := map[string]string{}
+	extras := map[string]string{
+		"method *FlagSet.RegisterPlans": "flag plans (hamadryad gen, plan.go): capacity hints of flag sets, builtin types only; cobra reaches it through an interface assertion so that it still builds against upstream pflag",
+	}
 	ownExtra := map[string]bool{}
 	for k := range our {
 		if _, inUp := up[k]; !inUp {

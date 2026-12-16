@@ -242,6 +242,11 @@ func Source(p *cobra.Prebuilt, pkg, cobraPath, constraint string) ([]byte, error
 		fmt.Fprintf(&b, "{Path: %s, Sig: %#x, Help: %s, Usage: %s},\n",
 			strconv.Quote(e.Path), e.Sig, strconv.Quote(e.Help), strconv.Quote(e.Usage))
 	}
+	b.WriteString("},\nPlans: []cobra.FlagPlan{\n")
+	for _, e := range p.Plans {
+		fmt.Fprintf(&b, "{Set: %s, First: %s, Cap: %d},\n",
+			strconv.Quote(e.Set), strconv.Quote(e.First), e.Cap)
+	}
 	b.WriteString("},\n}\n")
 	return format.Source(b.Bytes())
 }

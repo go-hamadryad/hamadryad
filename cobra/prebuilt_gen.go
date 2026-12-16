@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	flag "github.com/go-hamadryad/hamadryad/pflag"
 )
 
 // errRecording is returned when two generations or verifications overlap: the
@@ -34,6 +37,7 @@ func GeneratePrebuilt(newRoot func() *Command) (*Prebuilt, error) {
 	walkPaths(probe, nil, &paths)
 
 	p := &Prebuilt{Format: PrebuiltFormat}
+	var plans []FlagPlan
 	for _, parts := range paths {
 		for k := range r.sigs {
 			delete(r.sigs, k)
@@ -46,6 +50,7 @@ func GeneratePrebuilt(newRoot func() *Command) (*Prebuilt, error) {
 		if c == nil {
 			return nil, fmt.Errorf("cobra: command %q is not in a second tree built by newRoot; newRoot must be deterministic", strings.Join(parts, " "))
 		}
+		plans = appendPlans(plans, c) // also for a command that renders its own help
 		path := c.CommandPath()
 		sig, ok := r.sigs[path]
 		if !ok {
@@ -63,7 +68,67 @@ func GeneratePrebuilt(newRoot func() *Command) (*Prebuilt, error) {
 		}
 		p.Commands = append(p.Commands, PrebuiltCommand{Path: path, Sig: sig, Help: help.String(), Usage: usage.String()})
 	}
+	p.Plans = finishPlans(plans)
 	return p, nil
+}
+
+// appendPlans adds the plans of c's own flag sets. It reads the sets c has, so
+// it must run after c has executed: the help flag is part of its sets by then.
+func appendPlans(out []FlagPlan, c *Command) []FlagPlan {
+	if c.flags != nil {
+		out = appendPlan(out, c, c.flags)
+	}
+	if c.pflags != nil {
+		out = appendPlan(out, c, c.pflags)
+	}
+	return out
+}
+
+// appendPlan records set. The flags the set creates itself are those that are
+// not the persistent flags of c or of an ancestor, which cobra merges into the
+// set by pointer.
+func appendPlan(out []FlagPlan, c *Command, set *flag.FlagSet) []FlagPlan {
+	first := ""
+	own, total := 0, 0
+	sorted := set.SortFlags
+	set.SortFlags = false // definition order
+	set.VisitAll(func(f *flag.Flag) {
+		total++
+		for a := c; a != nil; a = a.parent {
+			if a.pflags != nil && a.pflags != set && a.pflags.Lookup(f.Name) == f {
+				return
+			}
+		}
+		if own == 0 {
+			first = f.Name // the first flag the set creates itself
+		}
+		own++
+	})
+	set.SortFlags = sorted
+	if total == 0 || own == 0 {
+		return out
+	}
+	return append(out, FlagPlan{Set: set.Name(), First: first, Cap: total})
+}
+
+// finishPlans sorts plans by (Set, First) and drops duplicates of a key, keeping
+// the larger sizes so that either set of the pair fits.
+func finishPlans(in []FlagPlan) []FlagPlan {
+	sort.SliceStable(in, func(i, j int) bool {
+		if in[i].Set != in[j].Set {
+			return in[i].Set < in[j].Set
+		}
+		return in[i].First < in[j].First
+	})
+	var out []FlagPlan
+	for _, e := range in {
+		if n := len(out); n > 0 && out[n-1].Set == e.Set && out[n-1].First == e.First {
+			out[n-1].Cap = max(out[n-1].Cap, e.Cap)
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // renderHelp and renderUsage are the default functions GeneratePrebuilt renders
@@ -113,6 +178,11 @@ func VerifyPrebuilt(p *Prebuilt, newRoot func() *Command) error {
 	}
 	for path := range have {
 		diffs = append(diffs, fmt.Sprintf("%q: in the tables, not in the tree", path))
+	}
+	if !slices.Equal(p.Plans, live.Plans) {
+		// Tables written before flag plans existed (hamadryad v0.7.0 and earlier)
+		// hold none: they stay correct, and regenerating them adds the plans.
+		diffs = append(diffs, fmt.Sprintf("flag plans differ: tables hold %d, the tree gives %d (regenerate with `hamadryad gen`)", len(p.Plans), len(live.Plans)))
 	}
 	if len(diffs) > 0 {
 		return fmt.Errorf("cobra: prebuilt tables are stale:\n  %s", strings.Join(sortedStrings(diffs), "\n  "))

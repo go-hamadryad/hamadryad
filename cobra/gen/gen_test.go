@@ -268,7 +268,8 @@ func TestInputHashWhenTheWorkingDirectoryIsGone(t *testing.T) {
 }
 
 func TestSourceIsGoAndRoundTripsText(t *testing.T) {
-	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc", Commands: []cobra.PrebuiltCommand{{Path: "tool", Sig: 0xdeadbeef, Help: "h \"q\"\n", Usage: "u\t\n"}}}
+	p := &cobra.Prebuilt{Format: cobra.PrebuiltFormat, InputHash: "abc", Commands: []cobra.PrebuiltCommand{{Path: "tool", Sig: 0xdeadbeef, Help: "h \"q\"\n", Usage: "u\t\n"}},
+		Plans: []cobra.FlagPlan{{Set: "to\"ol", First: "v", Cap: 4}}}
 	src, err := Source(p, "main", CobraPath, optIn)
 	if err == nil {
 		if h, herr := Source(p, "main", HamadryadPath, optOut); herr != nil || !strings.Contains(string(h), `"`+HamadryadPath+`"`) || strings.Contains(string(h), "spf13") {
@@ -285,7 +286,7 @@ func TestSourceIsGoAndRoundTripsText(t *testing.T) {
 		t.Fatalf("%v\n%s", err, src)
 	}
 	s := string(src)
-	for _, want := range []string{"//go:build hamadryad", "package main", `"github.com/spf13/cobra"`, "0xdeadbeef", `"h \"q\"\n"`, `"u\t\n"`, `InputHash: "abc"`, "RegisterPrebuilt(&hamadryadPrebuilt)"} {
+	for _, want := range []string{"//go:build hamadryad", "package main", `"github.com/spf13/cobra"`, "0xdeadbeef", `"h \"q\"\n"`, `"u\t\n"`, `InputHash: "abc"`, "RegisterPrebuilt(&hamadryadPrebuilt)", `{Set: "to\"ol", First: "v", Cap: 4}`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %s in\n%s", want, s)
 		}
@@ -418,7 +419,7 @@ func TestCheckUpdateWritesTablesAndCheckVerifiesThem(t *testing.T) {
 		t.Fatalf("%+v", tb)
 	}
 	b, err := os.ReadFile(filepath.Join(d, TablesFile))
-	if err != nil || !strings.Contains(string(b), `Path: "tool run"`) {
+	if err != nil || !strings.Contains(string(b), `Path: "tool run"`) || !strings.Contains(string(b), `{Set: "tool", First: "x", Cap: 2}`) {
 		t.Fatalf("tables not written: %v\n%s", err, b)
 	}
 
