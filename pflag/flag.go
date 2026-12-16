@@ -103,6 +103,7 @@ type FlagSet struct {
 
 	name          string
 	parsed        bool
+	planTried     bool             // usePlan has run
 	formal        []*Flag          // definition order
 	index         map[string]*Flag // by name; nil until a Lookup needs it
 	sortedFormal  []*Flag
@@ -597,21 +598,29 @@ func (f *FlagSet) VarP(value Value, name, shorthand, usage string) {
 // use (the default is the Value's text as it stands until then; it won't
 // change afterwards).
 func (f *FlagSet) varP(value Value, name, shorthand, usage string) *Flag {
-	flag := &Flag{
+	flag := new(Flag)
+	*flag = Flag{
 		Name:      name,
 		Shorthand: shorthand,
 		Usage:     usage,
 		Value:     value,
 	}
-	flag.captureDefault()
-	f.AddFlag(flag)
+	flag.captureDefault()                   // Value.String() first, as upstream does
+	normalized := f.normalizeFlagName(name) // once: a normalize func may be arbitrary code
+	if !f.planTried {
+		f.usePlan(normalized)
+	}
+	f.addFlag(flag, normalized)
 	return flag
 }
 
 // AddFlag will add the flag to the FlagSet
 func (f *FlagSet) AddFlag(flag *Flag) {
-	normalizedFlagName := f.normalizeFlagName(flag.Name)
+	f.addFlag(flag, f.normalizeFlagName(flag.Name))
+}
 
+// addFlag adds flag under its already normalized name.
+func (f *FlagSet) addFlag(flag *Flag, normalizedFlagName NormalizedName) {
 	if f.lookup(string(normalizedFlagName)) != nil {
 		msg := fmt.Sprintf("%s flag redefined: %s", f.name, flag.Name)
 		_, _ = fmt.Fprintln(f.Output(), msg)

@@ -44,6 +44,57 @@ type Prebuilt struct {
 	// the gen package). It is checked by the generated test, not at run time.
 	InputHash string
 	Commands  []PrebuiltCommand
+	// Plans size the flag sets of the tree (list capacity; see
+	// pflag's FlagSet.RegisterPlans). They are a capacity hint: they change
+	// allocations only. Sorted by (Set, First).
+	Plans []FlagPlan
+}
+
+// FlagPlan describes one flag set of the tree: the name of the set, the first
+// flag the set defines itself, how many flags it creates and how long its list
+// ends up.
+type FlagPlan struct {
+	Set, First string
+	Cap        int
+}
+
+// planRegistrar is implemented by this module's pflag. It is reached by an
+// interface assertion and not by name, so that this package compiles, and works
+// as before, against an upstream pflag that has no plans.
+type planRegistrar interface {
+	RegisterPlans(n int, at func(i int) (set, first string, caps int))
+}
+
+// planTable is the Plans of the registered tables. planAt reads it, so that
+// registering hands pflag a function that captures nothing: a static table
+// registered from init costs no allocation.
+var planTable atomic.Pointer[[]FlagPlan]
+
+func planAt(i int) (set, first string, caps int) {
+	t := planTable.Load()
+	if t == nil || i < 0 || i >= len(*t) {
+		return "", "", 0 // a table replaced under a reader: no plan
+	}
+	e := &(*t)[i]
+	return e.Set, e.First, e.Cap
+}
+
+// planTarget returns the value asserted to planRegistrar; a test replaces it
+// with one that lacks the method, as an upstream pflag's FlagSet does.
+var planTarget = func() any { return flag.CommandLine }
+
+func registerPlans(p *Prebuilt) {
+	r, ok := planTarget().(planRegistrar)
+	if !ok {
+		return
+	}
+	if p == nil {
+		r.RegisterPlans(0, nil)
+		planTable.Store(nil)
+		return
+	}
+	planTable.Store(&p.Plans)
+	r.RegisterPlans(len(p.Plans), planAt)
 }
 
 // PrebuiltFormat is the Format this package reads.
@@ -68,6 +119,7 @@ func RegisterPrebuilt(p *Prebuilt) {
 	if p != nil && p.Format != PrebuiltFormat {
 		p = nil
 	}
+	registerPlans(p)
 	registered.Store(p)
 }
 

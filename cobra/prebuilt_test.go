@@ -59,6 +59,69 @@ func TestGenerateThenVerify(t *testing.T) {
 	}
 }
 
+func TestGeneratedPlansDescribeTheFlagSets(t *testing.T) {
+	p, err := GeneratePrebuilt(treeFor(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	find := func(set, first string) *FlagPlan {
+		for i := range p.Plans {
+			if p.Plans[i].Set == set && p.Plans[i].First == first {
+				return &p.Plans[i]
+			}
+		}
+		return nil
+	}
+	if e := find("tool", "verbose"); e == nil || e.Cap != 1 {
+		t.Errorf("the root's persistent set: %+v in %+v", e, p.Plans)
+	}
+	// The root's local set holds the merged "verbose" and its own help flag; it
+	// is keyed by the first flag it creates itself.
+	if e := find("tool", "help"); e == nil || e.Cap != 3 {
+		t.Errorf("the root's local set: %+v in %+v", e, p.Plans)
+	}
+	// out, n and help are the set's own flags; the root's persistent flag is
+	// merged by pointer and is not one the set creates itself.
+	if e := find("run", "out"); e == nil || e.Cap < 3 {
+		t.Errorf("run's set: %+v in %+v", e, p.Plans)
+	}
+	for i := 1; i < len(p.Plans); i++ {
+		a, b := p.Plans[i-1], p.Plans[i]
+		if a.Set > b.Set || (a.Set == b.Set && a.First >= b.First) {
+			t.Errorf("plans are not sorted and unique at %d: %+v, %+v", i, a, b)
+		}
+	}
+	// A plan that no longer fits the tree is reported as stale.
+	stale := *p
+	stale.Plans = append([]FlagPlan(nil), p.Plans...)
+	stale.Plans[0].Cap++
+	if err := VerifyPrebuilt(&stale, treeFor(nil)); err == nil || !strings.Contains(err.Error(), "flag plans differ") {
+		t.Fatalf("a stale plan: %v", err)
+	}
+	// Tables of hamadryad v0.7.0 hold no plans: stale, and the error says how to fix it.
+	if err := VerifyPrebuilt(&Prebuilt{Format: p.Format, Commands: p.Commands}, treeFor(nil)); err == nil || !strings.Contains(err.Error(), "regenerate with `hamadryad gen`") {
+		t.Fatalf("tables without plans against a tree that has some: %v", err)
+	}
+	// A tree with another flag has other plans.
+	more := treeFor(func(_, sub *Command) { sub.Flags().Bool("extra", false, "x") })
+	if err := VerifyPrebuilt(p, more); err == nil {
+		t.Fatal("plans of a tree with fewer flags verified")
+	}
+}
+
+func TestRegisterPrebuiltInstallsAndRemovesPlans(t *testing.T) {
+	p, _ := GeneratePrebuilt(treeFor(nil))
+	build := func() { _ = treeFor(nil)() }
+	RegisterPrebuilt(nil)
+	without := testing.AllocsPerRun(50, build)
+	RegisterPrebuilt(p)
+	with := testing.AllocsPerRun(50, build)
+	RegisterPrebuilt(nil)
+	if again := testing.AllocsPerRun(50, build); with >= without || again != without {
+		t.Fatalf("allocations without plans %.0f, with %.0f, after removing them %.0f", without, with, again)
+	}
+}
+
 func TestVerifyReportsEveryKindOfDifference(t *testing.T) {
 	p, _ := GeneratePrebuilt(treeFor(nil))
 	changed := treeFor(func(_, sub *Command) { sub.Short = "run it differently" })
