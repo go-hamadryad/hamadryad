@@ -3,6 +3,7 @@ package pflag
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -288,4 +289,71 @@ func TestPlanAfterMergedForeignFlags(t *testing.T) {
 	if len(fs.formal) != 4 || cap(fs.formal) != 4 {
 		t.Fatalf("flags %d/%d, want 4/4", len(fs.formal), cap(fs.formal))
 	}
+}
+
+// A plan just over the bound must reserve nothing: the output alone cannot show
+// that (a 512 MiB reservation prints the same usage text).
+func TestPlanCapIsBounded(t *testing.T) {
+	for _, c := range []int{maxPlanCap + 1, 1 << 26, int(^uint(0) >> 1)} {
+		withPlans(t, []flagPlan{{Set: "p", First: "f0", Cap: c}})
+		fs := define("p", 3)
+		if cap(fs.formal) > maxPlanCap {
+			t.Fatalf("plan Cap %d reserved %d slots (bound %d)", c, cap(fs.formal), maxPlanCap)
+		}
+	}
+	withPlans(t, []flagPlan{{Set: "p", First: "f0", Cap: maxPlanCap}})
+	if fs := define("p", 3); cap(fs.formal) < maxPlanCap {
+		t.Fatalf("a plan at the bound reserved only %d slots", cap(fs.formal))
+	}
+}
+
+type orderValue struct{ log *[]string }
+
+func (v orderValue) String() string   { *v.log = append(*v.log, "String"); return "x" }
+func (v orderValue) Set(string) error { return nil }
+func (v orderValue) Type() string     { return "order" }
+
+// Upstream calls Value.String() before the normalize func; so must the plan path.
+func TestVarPCallsStringBeforeNormalize(t *testing.T) {
+	for _, plan := range []bool{false, true} {
+		if plan {
+			withPlans(t, []flagPlan{{Set: "o", First: "k", Cap: 2}})
+		}
+		var log []string
+		fs := NewFlagSet("o", ContinueOnError)
+		fs.SetNormalizeFunc(func(_ *FlagSet, n string) NormalizedName {
+			log = append(log, "normalize")
+			return NormalizedName(n)
+		})
+		fs.Var(orderValue{&log}, "k", "u")
+		if got := strings.Join(log, ","); got != "String,normalize" {
+			t.Errorf("plan=%v: order %q, want String,normalize", plan, got)
+		}
+	}
+}
+
+// Registering plans while sets are being defined must be race-free (run with -race).
+func TestPlansRegisterConcurrently(t *testing.T) {
+	t.Cleanup(func() { setPlans(nil) })
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				setPlans([]flagPlan{{Set: "p", First: "f0", Cap: 20}})
+				setPlans(nil)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				if fs := define("p", 5); len(fs.formal) != 5 {
+					t.Errorf("%d flags", len(fs.formal))
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

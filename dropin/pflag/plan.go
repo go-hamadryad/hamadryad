@@ -103,7 +103,7 @@ func lookupPlan(set, first string) (flagPlan, bool) {
 func (f *FlagSet) usePlan(first NormalizedName) {
 	f.planTried = true
 	p, ok := lookupPlan(f.name, string(first))
-	if !ok || p.Cap < 1 || p.Cap > maxPlanCap {
+	if !ok || p.Cap > maxPlanCap {
 		return
 	}
 	if need := p.Cap - len(f.formal); need > 0 {

@@ -600,10 +600,6 @@ func (f *FlagSet) VarP(value Value, name, shorthand, usage string) {
 // use (the default is the Value's text as it stands until then; it won't
 // change afterwards).
 func (f *FlagSet) varP(value Value, name, shorthand, usage string) *Flag {
-	normalized := f.normalizeFlagName(name) // once: a normalize func may be arbitrary code
-	if !f.planTried {
-		f.usePlan(normalized)
-	}
 	flag := new(Flag)
 	*flag = Flag{
 		Name:      name,
@@ -611,7 +607,11 @@ func (f *FlagSet) varP(value Value, name, shorthand, usage string) *Flag {
 		Usage:     usage,
 		Value:     value,
 	}
-	flag.captureDefault()
+	flag.captureDefault()                   // Value.String() first, as upstream does
+	normalized := f.normalizeFlagName(name) // once: a normalize func may be arbitrary code
+	if !f.planTried {
+		f.usePlan(normalized)
+	}
 	f.addFlag(flag, normalized)
 	return flag
 }
