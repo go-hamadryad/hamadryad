@@ -301,25 +301,51 @@ second: they give the largest gain on large trees, but those are the rare starts
 7. Every slice is released and updates the README, the docs status page and the
    landing, as #28 requires.
 
-## Open questions for the user
+## Decisions (user, 2026-12-16)
 
-1. **"Start-up builds nothing" cannot be fully met without changing user code.**
-   `RootCmd()` has to run, because values and closures belong to its locals. This
-   design reaches roughly one allocation per command instead of one per flag.
-   Accept that as the meaning of the promise, or ask for an opt-in mode where
-   `gen` generates a replacement `RootCmd`? That would amount to compiling the
-   user's code, and I advise against it.
-2. **Build tag.** Keep the tables opt-in (`-tags hamadryad`), or make them active
-   whenever the generated file exists?
-3. **S3 surface.** Allow the table to supply sorted order, lookup and `DefValue`
-   when they are checked at run time, or keep it a pure capacity hint with no
-   observable surface?
-4. **S4 is run-time laziness, not precompilation.** Does it belong to step 5?
-   When weighted by start frequency, it is the largest gain: it is the only
-   slice that matters on the hooks.
-5. **Adoption by the hooks.** Moving replystamp to hamadryad v0.4.3 saves 72 of
-   its 125 cobra allocations per start, more than all of step 5 together. Should
-   that be proposed to the go-fleettools session now, before step 5 lands?
+These replace the open questions of the first draft.
+
+1. **The promise means about one allocation per command, not one per flag.**
+   `RootCmd()` still runs, because values and closures belong to its locals.
+   There is no generated replacement `RootCmd`.
+2. **Build tag: on by default, as merged in #54.** On the default route
+   (the CLI imports `github.com/go-hamadryad/hamadryad/cobra`), `hamadryad gen`
+   emits `//go:build !hamadryad_notables`; `-tags hamadryad_notables` opts out.
+   The drop-in route keeps `//go:build hamadryad`. Motive measured in #54
+   (startbench, 3 copies, A/A floor ~19 µs): fwimg `--help` −26 µs with the
+   tables against +35 µs without them, lz4c `--help` −78 µs. The missing CI
+   lane for a tagless default-route CLI is #55.
+3. **S3 surface: allowed, verified.** The table may supply sorted order, lookup
+   and `DefValue`, only after the run-time check of section 2.
+4. **S4** is merged (#32); the question is moot.
+5. **Hook adoption** is done: the fleet hook CLIs import hamadryad's cobra path
+   (replystamp 125 → 53 allocations per start).
 6. **Exported API beyond upstream** (`cobra.Tree`, `RegisterTree`,
-   `GenerateTree`) in the drop-in modules of step 4: acceptable, as
-   `RegisterPrebuilt` already is?
+   `GenerateTree`) is accepted, on the `RegisterPrebuilt` precedent.
+
+## Metric: wall time first
+
+Each slice is judged by `offload startbench` (interleaved rounds, several
+copies per variant, A/A floor reported). Allocation counts stay exact and are
+reported, but they are a secondary counter: a slice that saves allocations
+without moving wall time beyond the A/A floor is not a gain, and one that is
+slower on any measured command is a regression.
+
+Why: on fwimg (#28, comment 7775301021), about half of the cost of building
+the tree is kernel time on page faults of the binary's own code and data
+(~1.5–1.9 µs per fault, ~25 extra faults for the build), not allocation. The
+Flag slab saved allocations and measured slower on replystamp for that reason,
+and was removed. `MADV_POPULATE_READ` on the text was measured slower too.
+The next lever is therefore less code and data touched at start-up.
+
+## After the ceiling: same user experience, no API compatibility
+
+User direction, 2026-12-16: once hamadryad reaches the ceiling of what it can
+gain while staying API-compatible with cobra, explore a variant that keeps
+cobra's user experience (flags, help, completion, error messages as the CLI's
+user sees them) and drops API compatibility.
+
+The ceiling is measured, not guessed: startbench compares a pilot on hamadryad
+with the same CLI hand-written on a minimal parser offering the same user
+experience. That gap is the most a compatibility-free design could reclaim. If
+it falls under the A/A floor, the variant is not worth building.
