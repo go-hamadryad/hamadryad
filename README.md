@@ -199,9 +199,12 @@ On the real fwimg pilot (`testing.AllocsPerRun`, exact, with tables;
 [#56](https://github.com/go-hamadryad/hamadryad/pull/56)), the `RootCmd` build goes
 from 111 to 98 allocations and `RootCmd` + `--help` from 198 to 185. **There is no
 wall-time verdict**: on `--help` and `--version` (linux/amd64, startbench, 3
-byte-identical copies, A/A floor 13.9 and 14.3 µs) every result is within the A/A
-floor, about ±2 %, and the combined verdict is "not measurable". v0.18.0 is an
-allocation reduction that costs no measurable wall time; it is not a speed-up.
+byte-identical copies, A/A floor 13.9 and 14.3 µs, about 1.4 % of the medians) the
+combined verdict is "not measurable" in every run: a few single copies read +1.5 to
+1.9 % slower, but no run has all three copies agreeing. v0.18.0 is an allocation
+reduction that costs no measurable wall time; it is not a speed-up. The tables are on
+by default on the import-path (`cobra`) route; the drop-in route still needs
+`-tags hamadryad`.
 
 Package initialisation on a real binary (`GODEBUG=inittrace=1`, lz4c with tables
 and plans): `init main` 0 allocations, `init github.com/spf13/cobra` 12 (856 B),
