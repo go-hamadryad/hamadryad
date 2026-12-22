@@ -1,7 +1,8 @@
 # Bibliography: a cobra-incompatible hamadryad with the same CLI usage
 
 Status: bibliography only. No design, no prototype, no benchmark was run for
-this document. Every number below is quoted from a source named next to it;
+this document. Every number below is quoted from a source named next to it
+(the ceiling figures come from PR #59, `design/ceiling.md` at 76e1adf);
 every sentence marked **(inference)** is mine and unmeasured.
 
 The question: if hamadryad dropped cobra *API* compatibility but kept the
@@ -15,6 +16,60 @@ The user's own framing (design/compile-time-tree.md §"user direction
 serves: the ceiling must first be *measured* by startbench, hamadryad against
 the same CLI hand-written on a minimal parser; if the gap is under the A/A
 floor, the variant is not worth building.
+
+## 0. Choices at a glance, and why
+
+### 0.1 The ceiling (PR #59, measured)
+
+PR #59 (`design/ceiling.md`, branch `ceiling-measurement`, 76e1adf) wrote
+fwimg and replystamp by hand on the standard library ("minimal": static
+flag tables, one parser loop, embedded `--help`, no completion, no
+subcommand help) and measured them with startbench on fractal (Ryzen 9
+7950X, Zen 4, one core, go1.27.5, 400 rounds, 3 copies per variant, load
+5.8-7.2):
+
+- hamadryad v0.18.0 → minimal: **112-167 µs** on every path, against an
+  A/A floor of 10.7-21.0 µs (5-14× the floor), 11-15 % of the start-up.
+- minimal → empty `main`: only **28-37 µs**. That is all the parser,
+  tables and output of the minimal CLI cost.
+- Binary: hamadryad 3.52 / 3.48 MB, minimal 2.43 MB (about **−1.1 MB**);
+  minor faults 214-225 → 169-173 (**−44 to −52**).
+- Allocations drop from 40-179 to 0-2, but at about 0.1 µs each they
+  explain "well under 20 µs" of the gap.
+
+So the gap is real, and most of it follows the **weight of the linked
+packages** (pages mapped and faulted, runtime init), not the cost of
+parsing. The minimal variant is a lower bound: no completion, no
+subcommand help, values discarded (ceiling.md "Limits").
+
+### 0.2 Comparison table
+
+"up" = cobra v1.10.2 + pflag v1.1.0; "ham" = hamadryad v0.18.0 (this
+repository at 2a1e22b); "min" = `tools/ceiling/fwimg/min/main.go` at
+76e1adf. Library sections and line numbers: §2 and §3. **not checked**
+means I did not open the source for that cell; nothing is guessed. The
+Rust and C columns have no Go link graph.
+
+| technique / cost | up | ham | ff v4 | clap | urfave/cli v3 | kong | go-flags | getopt_long | min (#59) | choice for the incompatible variant | why (evidence) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| command tree: whole tree built, or only the selected path | whole tree, by the user's `RootCmd()` | whole tree (`RootCmd()` returns a complete `*Command`, compile-time-tree.md 308-310); prebuilt tables make it cheaper | whole tree built by the caller; only *parsing* follows the path (`command.go:89-132`) | definitions eager by default; finalisation lazy per command (`command.rs:4397`, `:4495`); definition lazy only with opt-in `defer` (`:565-587`; derive: `subcommand.rs:336`) | whole tree walked at `Run` (`command_setup.go:169-199`) | whole struct reflected at `New` (`kong.go:114`, `build.go:138`) | whole struct scanned (`group.go:180`) | no tree | no tree: `find` matches the subcommand name, then picks its static table (`main.go:231`, `:264`) | build only the argv path; other commands are names + a pointer to static data | cold tree build ~100-136 µs on fwimg (#28 7774852014, 7775301021); min builds nothing and sits 28-37 µs above an empty `main` |
+| flag descriptors: static data or built at run time | run time, `AddFlag` (pflag `flag.go:943-982`) | run time, sized by `FlagPlan` (PR #56) | run time, `AddFlag` (`flag_set.go:575-595`) | run time builder (`Arg`) | struct literals in user code; layout not checked | run time, from struct tags by reflection (`build.go:138`) | run time, by reflection (`group.go:180`) | static `const struct option[]` (getopt_long(3)) | static `[...]def` arrays (`main.go:38`, `:82`, `:93`) | static descriptor arrays, generated, in rodata | getopt_long and min show the zero point; min: 0 allocations on `--version`/`--help` against 114/179 for ham (ceiling.md) |
+| one heap object per flag | yes, `*Flag` (`flag.go:924-935`) | yes; 57 `*Flag` on fwimg `--version` (v0.4.3 profile, §1.2) | yes, `&coreFlag{}` (`flag_set.go:595`) | not checked | not checked | not checked | not checked | no | no: lookups return `&defs[i]` into the array (`main.go:106-122`) | none | allocations cost about 0.1 µs each, "well under 20 µs" of the gap (ceiling.md "The split"): a consequence of static descriptors, not a goal by itself |
+| `DefValue` text formatted at registration | yes, `value.String()` (`flag.go:931`) | no, deferred (13 → 0, compile-time-tree.md §0) | yes, `cfg.Value.String()` (`flag_set.go:575`) | not checked | not checked | not checked | not checked | no default text | no: defaults live in the embedded help (`main.go:21`) | default as a constant string in the descriptor | already removed on the compatible route; free with static descriptors |
+| name and shorthand lookup | `formal` and `shorthands` maps (`flag.go:198-201`) | same maps; storage growth 50 → 24 → ~11 (§1.2); binary search proposed (S3) | slice, linear scan (`flag_set.go:73-80`, `:233-249`) | not checked | std `flag` `FlagSet` underneath (`command_setup.go:4`), whose `formal` is a map (go `flag.go:400`) **(inference)** | not checked | not checked | linear scan of the array | linear scan (`lookupLong`/`lookupShort`, `main.go:106`, `:115`) | linear scan, or binary search over names sorted at generation | maps are a new size class → page faults (#28 7420260400); min scans 41 root flags and stays 28-37 µs above empty `main` |
+| inherited (persistent) flags | copied into each child (`command.go:1898-1923`) | copied (C4, fixed by `Flags().Lookup`) | resolved through the parent chain (`SetParent` `flag_set.go:143`, `findFlag` `:233-249`) | not checked | not checked | not checked | not checked | no subcommands | repeated in each static table (`infoDefs` `main.go:82` repeats root flags) | parent chain over static tables, or repetition done by the generator | copying is run-time work per depth × persistent flags; with static tables neither costs anything at start-up |
+| help / version / completion as commands built per run | `help` command (`command.go:1100`, `1263-1293`), `__complete` + `completion` (`:1110-1113`), help/version flags (`:916-917`, `1219-1258`) every `ExecuteC` | completion lazy (v0.5.1, 53 → 46 on replystamp); `help` command and help/version flags still built | help is `ErrHelp` from the parser (`errors.go:13`); no built-in completion | help built at `_build_self` of the parsed command; completion outside the tree (`COMPLETE=$SHELL`, `env/mod.rs`) | help command per node (`command_setup.go:169-199`); completion by a hidden flag before parsing (`command_run.go:121-131`) | not checked | help built in; bash completion by env var (§3.1) | none | `help` is a case of `find`/`run` (`main.go:231`, `:264`); no completion | parser cases; completion by an `argv[1]` check for `__complete` / `__completeNoDesc` before any tree work | lazy completion already paid on the compatible route (README 240-245); nothing built for a plain run |
+| help text: pre-rendered or templated | template-func indirection (`command.go:444-493`), `text/template` linked (`cobra.go:27`) | pre-rendered by `gen` with a signature hash and live fallback (README 329-463) | separate `ffhelp` package | not checked | `text/template` (`help.go:11`) | native (no `text/template` import, grep of the module) | native (no `text/template` import, grep of the module) | none | embedded `help.txt` (`main.go:21`) | pre-rendered at generation, embedded | `text/template` +21 µs when linked (#28 7421079704); `gen` gave lz4c `--help` −78 µs (#54) |
+| completion protocol | `__complete` / `__completeNoDesc` + `completion <shell>` scripts (`completions.go:31`, `bash_completionsV2.go:32-34`) | same, lazy | none built in | `COMPLETE=$SHELL` env (`clap_complete env/mod.rs:1-66`); AOT scripts | hidden flag (`command_run.go:121-131`); fish via `text/template` (`fish.go:8`) | not checked | env var (§3.1) | none | none | **keep cobra's protocol and scripts unchanged** | installed scripts call `prog __complete` (§4.2 direction 5); the user's direction keeps completion as the user sees it (compile-time-tree.md 343-346) |
+| linked packages: `net`, std `flag`, `fmt`, `text/template`, `reflect` | all five: `net` (pflag `ip.go:5`), `flag` (`flag.go:117`), `fmt`, `reflect`, `text/template` (`cobra.go:21`, `24`, `27`) | `net` (`pflag/net_values.go:5`), `fmt`, `reflect`, `text/template` (`cobra/cobra.go:21-27`); std `flag` gated out (`pflag/deps_test.go:55`) | std `flag` in the core API (`flag_set.go:4`, `errors.go:13`), `reflect` (`flag_set.go:6`); no `net`, no `text/template`; `fmt` not checked | n/a (Rust) | std `flag`, `reflect`, `text/template` (`flag_impl.go:5,7`, `help.go:11`); no `net`; `fmt` not checked | `reflect` (`build.go:5`, …); no `net`, `flag`, `text/template`; `fmt` not checked | `reflect` (`group.go:9`, …); no `net`, `flag`, `text/template`; `fmt` not checked | libc | `fmt`, `strconv`, `strings`, `errors`, `io`, `os`, `embed` (`main.go:11-19`); `fmt` brings `reflect` **(inference, std source not reopened)** | none of `net`, std `flag`, `text/template`; no `fmt` or `reflect` on the hot path where avoidable | the ceiling: −1.1 MB, −44 to −52 faults, and min only 28-37 µs above empty `main` (ceiling.md); `net` +19 µs, `text/template` +21 µs, `fmt` +40 µs (#28 7421079704) |
+
+Reading the table: no library opened combines path-only construction,
+static descriptors, a small link graph *and* cobra's help and completion
+protocol. ff v4 and kong are not lighter on the axis that the ceiling says
+matters (both link `reflect`; ff v4 also links std `flag` through its
+API). The choices follow getopt_long and the minimal CLI for the data
+layout, clap for path-only construction, and cobra itself for everything
+the user sees.
 
 ## 1. In-repo evidence (what is already measured)
 
@@ -205,8 +260,8 @@ handled before parsing (`command_run.go:121-131`). Every step logs through
 (`cli.go:32-35`) **(inference: variadic `any` arguments are boxed at each
 call site even when tracing is off)**. No documented start-up cost.
 
-**kong** (v1.15.0). Grammar is a Go struct with tags; `New` calls `build`
-(`kong.go:82`, `build.go:14`), which **reflects over the whole struct tree
+**kong** (v1.15.0). Grammar is a Go struct with tags; `New` (`kong.go:82`) calls `build`
+(`kong.go:114`, `build.go:14`), which **reflects over the whole struct tree
 eagerly**, recursively (`buildNode`, `build.go:138`), parsing tags at run
 time. Help is rendered natively (no `text/template` import in `help.go`).
 No documented start-up cost. **(inference: reflection + tag parsing per
@@ -227,8 +282,10 @@ differently: flags are a plain slice (`flag_set.go:73-80`,
 `flags []*coreFlag`, no map), and **persistent flags are not copied**: a
 child `FlagSet` points at its parent (`SetParent`, `flag_set.go:143`) and
 `findFlag` walks the chain with a linear scan (`flag_set.go:233-249`).
-Help is a separate package (`ffhelp`), not linked unless used. No built-in
-completion. No documented start-up cost.
+Help is a separate package (`ffhelp`), not linked unless used. The core
+package imports std `flag` (`flag_set.go:4`: `Value flag.Value` at :452,
+`ErrHelp = flag.ErrHelp` in `errors.go:13`) and `reflect`
+(`flag_set.go:6`, struct binding at :643). No built-in completion. No documented start-up cost.
 
 **go-flags** (jessevdk, v1.4.0). Reflective, like kong: `NewParser` scans
 the option struct (`parser.go:152`, `group.go:180` `scanStruct`,
@@ -238,7 +295,11 @@ an env var. No documented start-up cost.
 ### 3.2 Rust
 
 **clap** (clap_builder 4.6.7). Dynamic builder; derive generates builder
-calls. Construction is cheap and **finalisation is lazy per command**:
+calls. **Definition is eager by default**: without `defer`, the program
+builds every `Command` and `Arg` before `get_matches`, as with cobra, and
+clap_derive emits `.defer(...)` only when the item asks for it
+(clap_derive-4.6.8 `subcommand.rs:336`, `if parent_item.defer()`). What
+is lazy without asking is **finalisation, per command**:
 `_build_self` runs only on a command about to be parsed
 (`command.rs:4397-4493`, guarded by `AppSettings::Built`), and the parser
 builds a subcommand only when it selects it (`_build_subcommand`,
@@ -246,7 +307,8 @@ builds a subcommand only when it selects it (`_build_subcommand`,
 tree (`command.rs:4385-4395`), for introspection (completion, custom help).
 `Command::defer(fn(Self) -> Self)` (`command.rs:565-587`) postpones even
 the *definition* of a subcommand's arguments "until they are being invoked"
-— the doc's own words: "useful for large applications". Completion:
+— the doc's own words: "useful for large applications". That laziness is
+**opt-in**, per subcommand. Completion:
 `clap_complete` offers ahead-of-time generated scripts (`aot/`) and a
 dynamic mode triggered by an environment variable, `COMPLETE=$SHELL <bin>`
 (`clap_complete-4.6.12/src/env/mod.rs:1-66, 98, 185`) — no completion
@@ -316,8 +378,8 @@ the *fixed* part is what an incompatible variant alone can buy.
 | C9 template indirection, `text/template` linked | yes (`Set*Template`) | kong/ff/clap render natively; argh generated | ~21 µs when linked (#28 7421079704); hamadryad already avoids most |
 | C11 sort of subcommands | partly (`Commands()` order) | static tree sorted at generation time | small |
 | C12 `net` via IP flag types | **yes, only API** | none of the others ships IP flag types in core | ~19 µs (#28 7421366696) |
-| C12 std `flag` via `AddGoFlagSet` | yes | ff v4 adapts std flag only on request | 2 allocations, ~53 KB (README 102-109); hamadryad already gates it |
-| eager build of the *whole* tree (`RootCmd()` builds every command and flag) | yes as long as `RootCmd()` returns a complete `*cobra.Command` (compile-time-tree.md lines 308-310 keeps it) | clap lazy `_build_self`/`_build_subcommand` (finalisation) + `Command::defer` (definition); **not** ff v4, whose construction is eager like cobra's | the cold tree build, ~100-136 µs on fwimg (#28 7774852014, 7775301021), is the bucket; the 170-250 µs rung (7774423000) also holds `Execute` and fwimg's own code. How much of the build is unselected commands is **not measured** |
+| C12 std `flag` via `AddGoFlagSet` | yes | none of the Go libraries opened avoids it: ff v4's core API names `flag.Value` and `flag.ErrHelp` (`flag_set.go:4, 452`; `errors.go:13`), urfave parses with it; getopt_long/min do not need it | 2 allocations, ~53 KB (README 102-109); hamadryad already gates it |
+| eager build of the *whole* tree (`RootCmd()` builds every command and flag) | yes as long as `RootCmd()` returns a complete `*cobra.Command` (compile-time-tree.md lines 308-310 keeps it) | clap lazy `_build_self`/`_build_subcommand` (finalisation, always) + `Command::defer` (definition, opt-in only); **not** ff v4, whose construction is eager like cobra's | the cold tree build, ~100-136 µs on fwimg (#28 7774852014, 7775301021), is the bucket; the 170-250 µs rung (7774423000) also holds `Execute` and fwimg's own code. How much of the build is unselected commands is **not measured** |
 | cold code and pages touched (#28 7775301021) | indirectly: a larger, more general library touches more code | getopt_long/lexopt/pico-args: tiny code paths (24-37 KiB, rosetta) | ~40-50 µs of page faults were measured on the build delta; a smaller hot path could shrink it (unmeasured) |
 
 Reachable on the compatible route too: C10 (done), lazy completion (done),
@@ -337,8 +399,9 @@ those items only.
    lines 341-351): the same CLI hand-written on a minimal parser
    (lexopt-like pull loop, or std-free POSIX scanner) against hamadryad,
    under startbench. If the gap is under the A/A floor, stop.
-2. **Path-only construction** (clap's `Command::defer` and lazy
-   `_build_subcommand`; no Go library opened here does it): build and
+2. **Path-only construction** (clap's `Command::defer`, opt-in per
+   subcommand, and lazy `_build_subcommand`; no Go library opened here
+   does it, and clap does not do it by default): build and
    finalise only the commands on the argv path; the rest of the tree
    exists as names and pointers to constructor functions. Targets the cold
    tree build, ~100-136 µs on fwimg, of which the share spent on
@@ -353,7 +416,10 @@ those items only.
 5. **Help and completion outside the tree**: help as a parser case
    rendered natively from the static descriptors (or pre-rendered, as `gen`
    already does); completion triggered by a hidden first-argument check
-   (`argv[1] == "__complete"`) before any tree work. clap's `COMPLETE=$SHELL`
+   (`argv[1]` is `__complete` or `__completeNoDesc`, the latter
+   `ShellCompNoDescRequestCmd`, which the bash V2 script picks when
+   descriptions are off, bash_completionsV2.go:32-34) before any tree
+   work. clap's `COMPLETE=$SHELL`
    env trigger is **not** a drop-in: completion scripts that users already
    installed from cobra's `completion` command call `prog __complete …`
    (`ShellCompRequestCmd`, cobra completions.go:31; bash V2 script,
@@ -392,11 +458,18 @@ natural way to hold them equal.)**
 
 From the existing `startup-pilots` CI job (PR #13):
 
-- **replystamp**: a hook started per tool call; tree + Execute + the
-  `--pretool` work ~200-210 µs is its largest share (#28 7774423000), but
-  #28 comment 7748479150 found its own init (320 µs, 680 allocations)
-  dominates and that it "cannot be used to decide #28" until
-  fleettools#555 is fixed. Pilot for directions 2-4 and 6 after that.
+- **replystamp**: a hook started per tool call. #28 comment 7748479150
+  found its own init (320 µs, 680 allocations) dominates. #28 comment
+  7749326714 then measured the fix, go-fleettools/fleettools PR #607
+  (merged; issue fleettools#555 is still open), on ccdps-6 with an A/A
+  floor of 28.0 µs: −396 µs (−26.6 %) from the program's own init, and,
+  quoted, "cobra vs hamadryad is still below the floor for this pilot";
+  ~356 µs above empty Go stays unattributed. **(inference: replystamp is
+  a weak pilot for directions 2-4; its small tree gives a construction
+  change little to remove. It remains useful for direction 6, the link
+  graph, and as a check that nothing regresses. The ceiling of PR #59
+  puts its hamadryad → minimal gap at 112-124 µs, which ceiling.md
+  attributes mostly to binary size and page faults, §0.1.)**
 - **fwimg**: many commands and flags; `--version` and `info x` are the
   "large tree, short path" case (§1.2). Pilot for 2 and 3.
 - **lz4c**: one command; isolates direction 3 and 5 (`--help`) without
@@ -418,7 +491,9 @@ secondary signal (§1.1).
   `github.com/urfave/cli/v3@v3.11.0`, `github.com/alecthomas/kong@v1.15.0`,
   `github.com/peterbourgon/ff/v4@v4.0.0-beta.1`,
   `github.com/jessevdk/go-flags@v1.4.0`.
-- Cargo registry: `clap_builder-4.6.7`, `clap_complete-4.6.12`,
+- PR #59 at 76e1adf: `design/ceiling.md`, `tools/ceiling/fwimg/min/main.go`;
+  #28 comment 7749326714 (fleettools PR #607 measured).
+- Cargo registry: `clap_builder-4.6.7`, `clap_derive-4.6.8`, `clap_complete-4.6.12`,
   `lexopt-0.3.2`, `pico-args-0.5.0`.
 - Web: https://github.com/rosetta-rs/argparse-rosetta-rs,
   https://docs.rs/argh/latest/argh/, https://docs.rs/bpaf/latest/bpaf/,
