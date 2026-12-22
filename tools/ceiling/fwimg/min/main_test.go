@@ -23,6 +23,16 @@ func TestAllocs(t *testing.T) {
 	}
 }
 
+// TestSubcommandHelpRefused pins the documented limit of this variant: the
+// help of a subcommand is an error, never a silent success.
+func TestSubcommandHelpRefused(t *testing.T) {
+	for _, a := range [][]string{{"info", "x", "--help"}, {"verify", "-h", "x"}} {
+		if err := run(a, io.Discard); err == nil {
+			t.Errorf("run(%v): want an error", a)
+		}
+	}
+}
+
 func TestHelpTextIsTheFlagTable(t *testing.T) {
 	// every long flag of the table is documented in the embedded help
 	for _, d := range rootDefs {

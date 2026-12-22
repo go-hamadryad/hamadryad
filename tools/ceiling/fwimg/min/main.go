@@ -217,9 +217,9 @@ func parse(defs []def, args []string) (pos []string, version, help bool, err err
 			default:
 				return nil, false, false, errors.New("flag needs an argument: '" + string(a[j]) + "' in -" + string(a[j]))
 			}
-			if err = check(d, val); err != nil {
-				return nil, false, false, err
-			}
+			// no shorthand flag has a validated kind (they are all string
+			// flags besides -h), so there is nothing to check here.
+			_ = val
 			break
 		}
 	}

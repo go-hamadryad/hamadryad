@@ -2,6 +2,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -35,13 +39,101 @@ func TestProgramsCoverEveryPath(t *testing.T) {
 	}
 }
 
-func TestOutRequired(t *testing.T) {
+// fake replaces the two external commands for one test.
+func fake(t *testing.T, b func(out, pkg string, w io.Writer) error, o func(args []string, r io.Writer) error) {
+	t.Helper()
+	ob, oo := goBuild, offloadRun
+	goBuild, offloadRun = b, o
+	t.Cleanup(func() { goBuild, offloadRun = ob, oo })
+}
+
+func writeFile(out, _ string, _ io.Writer) error { return os.WriteFile(out, []byte("xyz"), 0o755) }
+
+func execute(args ...string) (string, error) {
 	c := RootCmd()
 	var b bytes.Buffer
 	c.SetOut(&b)
 	c.SetErr(&b)
-	c.SetArgs(nil)
-	if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "--out") {
+	c.SetArgs(append([]string{}, args...)) // never nil: nil would read os.Args
+	err := c.Execute()
+	return b.String(), err
+}
+
+func TestOutRequired(t *testing.T) {
+	if _, err := execute(); err == nil || !strings.Contains(err.Error(), "--out") {
 		t.Errorf("want a refusal naming --out, got %v", err)
 	}
+}
+
+func TestBuildOnlyPrintsSizesAndCommands(t *testing.T) {
+	fake(t, writeFile, func([]string, io.Writer) error { t.Error("startbench must not run without --run"); return nil })
+	out, err := execute("--out", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out, "SIZE "); n != 7 {
+		t.Errorf("want 7 SIZE lines, got %d", n)
+	}
+	if n := strings.Count(out, "offload [startbench"); n != len(paths) {
+		t.Errorf("want %d command lines, got %d", len(paths), n)
+	}
+	if !strings.Contains(out, "3 bytes") {
+		t.Errorf("size of the built file missing: %s", out)
+	}
+}
+
+func TestRunWritesOneReportPerPath(t *testing.T) {
+	dir := t.TempDir()
+	fake(t, writeFile, func(_ []string, r io.Writer) error { _, err := io.WriteString(r, "REPORT"); return err })
+	if _, err := execute("--out", dir, "--run"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range paths {
+		b, err := os.ReadFile(filepath.Join(dir, "report-"+p.Name+".txt"))
+		if err != nil || string(b) != "REPORT" {
+			t.Errorf("%s: %q, %v", p.Name, b, err)
+		}
+	}
+}
+
+func TestFailuresAreReported(t *testing.T) {
+	boom := errors.New("boom")
+	t.Run("mkdir", func(t *testing.T) {
+		fake(t, writeFile, nil)
+		file := filepath.Join(t.TempDir(), "f")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := execute("--out", filepath.Join(file, "sub")); err == nil {
+			t.Error("want an error when the out directory cannot be made")
+		}
+	})
+	t.Run("build", func(t *testing.T) {
+		fake(t, func(string, string, io.Writer) error { return boom }, nil)
+		if _, err := execute("--out", t.TempDir()); !errors.Is(err, boom) {
+			t.Errorf("got %v", err)
+		}
+	})
+	t.Run("stat", func(t *testing.T) {
+		fake(t, func(string, string, io.Writer) error { return nil }, nil)
+		if _, err := execute("--out", t.TempDir()); err == nil {
+			t.Error("want an error when the binary is missing")
+		}
+	})
+	t.Run("report", func(t *testing.T) {
+		dir := t.TempDir()
+		fake(t, writeFile, func([]string, io.Writer) error { t.Error("must not run"); return nil })
+		if err := os.Mkdir(filepath.Join(dir, "report-"+paths[0].Name+".txt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := execute("--out", dir, "--run"); err == nil {
+			t.Error("want an error when the report cannot be created")
+		}
+	})
+	t.Run("startbench", func(t *testing.T) {
+		fake(t, writeFile, func([]string, io.Writer) error { return boom })
+		if _, err := execute("--out", t.TempDir(), "--run"); !errors.Is(err, boom) {
+			t.Errorf("got %v", err)
+		}
+	})
 }

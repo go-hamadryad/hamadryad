@@ -78,7 +78,7 @@ func parse(defs []def, args []string) (rest []string, help bool, err error) {
 		}
 		d := lookup(defs, name)
 		if d == nil {
-			return nil, false, errors.New("unknown flag: --" + name)
+			return args[i+1:], false, errors.New("unknown flag: --" + name)
 		}
 		if d.kind == kBool {
 			if !has {

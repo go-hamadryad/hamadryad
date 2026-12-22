@@ -65,13 +65,25 @@ func startbenchArgs(dir string, p path, rounds, runs int, pmu bool, host string)
 	return append(a, "bare="+filepath.Join(dir, "bare"))
 }
 
-func build(dir string, w io.Writer) error {
-	for name, pkg := range programs() {
-		out := filepath.Join(dir, name)
+// goBuild and offloadRun are the two external commands, replaceable by tests.
+var (
+	goBuild = func(out, pkg string, w io.Writer) error {
 		c := exec.Command("go", "build", "-o", out, pkg)
 		c.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 		c.Stdout, c.Stderr = w, w
-		if err := c.Run(); err != nil {
+		return c.Run()
+	}
+	offloadRun = func(args []string, report io.Writer) error {
+		x := exec.Command("offload", args...)
+		x.Stdout, x.Stderr = report, report
+		return x.Run()
+	}
+)
+
+func build(dir string, w io.Writer) error {
+	for name, pkg := range programs() {
+		out := filepath.Join(dir, name)
+		if err := goBuild(out, pkg, w); err != nil {
 			return fmt.Errorf("build %s: %w", pkg, err)
 		}
 		st, err := os.Stat(out)
@@ -113,12 +125,8 @@ func RootCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				x := exec.Command("offload", a...)
-				x.Stdout, x.Stderr = report, report
-				err = x.Run()
-				if cerr := report.Close(); err == nil {
-					err = cerr
-				}
+				err = offloadRun(a, report)
+				_ = report.Close() // the child wrote through its own descriptor
 				if err != nil {
 					return fmt.Errorf("startbench %s: %w (see %s)", p.Name, err, report.Name())
 				}

@@ -14,6 +14,7 @@ var cases = map[string][][]string{
 		{"--version"}, {"--help"}, {"-h"}, {"help"}, {"info", "x"}, {"info", "x", "--json"},
 		{"-o", "f", "info", "x"}, {"verify", "--manifest", "m", "img"}, {"verify", "--manifest=m", "--require-hash", "img"},
 		{"info"}, {"info", "x", "y"}, {"verify"}, {}, {"x"}, {"x", "y"}, {"-o", "f", "x"}, {"-ovf"}, {"-Oihex", "x"},
+		{"--help=maybe"}, {"--verilog-data-width=q", "--zz"}, {"--gap-warn=-1"}, {"-o", "f", "-z"},
 		{"--zz"}, {"-z"}, {"--output"}, {"-o"}, {"--gap-warn", "x"}, {"--uimage-os", "300"},
 		{"--verilog-data-width", "q", "x"}, {"info", "--zz", "x"}, {"info", "-I", "elf", "x"},
 		{"--fit-add", "a", "--fit-add=b", "x"}, {"--", "--version"}, {"--version", "--no-verify"},
@@ -23,6 +24,7 @@ var cases = map[string][][]string{
 		{"--tolerance", "5m", "--pretool"}, {"--max-blocks=4", "--transcript", "t", "--hook"},
 		{"x", "--pretool"}, {"--zz"}, {"-z"}, {"--tolerance", "x"}, {"--transcript"}, {"why", "--zz"},
 		{"why", "--last", "x"}, {"--clock"}, {"--pretool=1"},
+		{"--"}, {"--", "--pretool"}, {"--", "why"}, {"--pretool=maybe"}, {"--zz", "why"}, {"--pretool", "--"},
 	},
 }
 
