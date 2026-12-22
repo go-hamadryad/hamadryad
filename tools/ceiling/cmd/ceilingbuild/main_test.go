@@ -127,6 +127,26 @@ func TestFailuresAreReported(t *testing.T) {
 			t.Error("want an error when the binary is missing")
 		}
 	})
+	t.Run("stat error is returned, not a panic", func(t *testing.T) {
+		// The stub returns a USABLE FileInfo together with the error, so that a
+		// build without the guard carries on and succeeds: the mutant that
+		// deletes the guard fails this assertion instead of panicking.
+		fake(t, writeFile, nil)
+		real, err := os.Stat(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := statFile
+		statFile = func(string) (os.FileInfo, error) { return real, boom }
+		t.Cleanup(func() { statFile = old })
+		var b bytes.Buffer
+		if err := build(t.TempDir(), &b); !errors.Is(err, boom) {
+			t.Errorf("build must return the stat error, got %v", err)
+		}
+		if strings.Contains(b.String(), "SIZE") {
+			t.Errorf("no size may be printed after a failed stat: %s", b.String())
+		}
+	})
 	t.Run("report", func(t *testing.T) {
 		dir := t.TempDir()
 		fake(t, writeFile, func([]string, io.Writer) error { t.Error("must not run"); return nil })

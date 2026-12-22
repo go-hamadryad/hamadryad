@@ -10,7 +10,7 @@ mean the variant is not worth building.
 
 The ceiling is real and well above the A/A floor. On every path measured,
 the minimal variant is 112 to 167 us faster than hamadryad (floor 10.7 to
-21.0 us), i.e. 11 to 15 % of the hamadryad start-up. About 80 % of that gap
+21.0 us), i.e. 11.8 to 16.5 % of the hamadryad start-up and 7.1 to 14.2 times the floor. About 80 % of that gap
 is shared by a bare `func main(){}`: it is binary size and runtime
 page-faulting, not parsing.
 
@@ -81,7 +81,7 @@ README.md:539-545):
 
 - Distance up to bare is 200 to 300 us; ham captures 50 to 95 us of it.
 - Of the remaining ham to min gap (112 to 167 us), the fault delta is
-  44 to 52 minflt (ham 214-225, min 169-173) and the binary shrinks by
+  43 to 52 minflt (ham 214-225, min 169-173) and the binary shrinks by
   about 1.1 MB. Allocations drop from 40-179 to about 0, but at about
   0.1 us each these cost well under 20 us. The rest tracks binary size and
   page faults: min sits only 28 to 37 us above a bare main with 7 to 11
@@ -112,6 +112,5 @@ README.md:539-545):
 
 ## Note on CI
 
-`buildscan` reports that no configuration compiles `tools/ceiling`: CI does
-not build this module. It is vetted locally (`buildscan --vet`), tested with
-`gotest`, and swept with `mutsweep`.
+`buildscan` reported that no configuration compiled `tools/ceiling`; the
+`ceiling` lane of `ci.yml` now builds, vets and tests the module.

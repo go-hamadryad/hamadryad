@@ -82,13 +82,16 @@ var (
 	}
 )
 
+// statFile reads the size of a built binary; a test replaces it.
+var statFile = os.Stat
+
 func build(dir string, w io.Writer) error {
 	for name, pkg := range programs() {
 		out := filepath.Join(dir, name)
 		if err := goBuild(out, pkg, w); err != nil {
 			return fmt.Errorf("build %s: %w", pkg, err)
 		}
-		st, err := os.Stat(out)
+		st, err := statFile(out)
 		if err != nil {
 			return err
 		}

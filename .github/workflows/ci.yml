@@ -118,6 +118,26 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  # tools/ceiling is its own module (it pins upstream cobra and hamadryad
+  # v0.18.0 side by side; the pilots are measured by `ceilingbuild`).
+  ceiling:
+    name: tools/ceiling build + vet + test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/ceiling
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/ceiling/go.mod
+          cache: true
+          cache-dependency-path: tools/ceiling/go.sum
+      - run: go version
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+
   # tools/bench/shellwords is its own module (google/shlex and mvdan.cc/sh are
   # the reference implementations; the root module has no dependency).
   bench-shellwords:
