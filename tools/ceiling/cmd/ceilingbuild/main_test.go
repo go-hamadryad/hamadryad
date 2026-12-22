@@ -99,7 +99,10 @@ func TestRunWritesOneReportPerPath(t *testing.T) {
 func TestFailuresAreReported(t *testing.T) {
 	boom := errors.New("boom")
 	t.Run("mkdir", func(t *testing.T) {
-		fake(t, writeFile, nil)
+		fake(t, func(string, string, io.Writer) error {
+			t.Error("must not build when the out directory cannot be made")
+			return nil
+		}, nil)
 		file := filepath.Join(t.TempDir(), "f")
 		if err := os.WriteFile(file, nil, 0o600); err != nil {
 			t.Fatal(err)
