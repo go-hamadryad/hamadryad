@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -47,8 +48,9 @@ func programs() map[string]string {
 // startbenchArgs builds the argument list of `offload startbench` for one path:
 // the bare floor first would make it the baseline, so upstream goes first and
 // the other differences are read against it.
-func startbenchArgs(dir string, p path, rounds, runs int, pmu bool, host string) []string {
-	a := []string{"startbench", "--rounds", strconv.Itoa(rounds), "--copies", "3", "--baseline", "up"}
+func startbenchArgs(dir string, p path, rounds, runs int, pmu bool, host string, maxLoad float64) []string {
+	a := []string{"startbench", "--rounds", strconv.Itoa(rounds), "--copies", "3", "--baseline", "up",
+		"--max-load", strconv.FormatFloat(maxLoad, 'g', -1, 64)}
 	if runs > 1 {
 		a = append(a, "--runs", strconv.Itoa(runs))
 	}
@@ -59,8 +61,8 @@ func startbenchArgs(dir string, p path, rounds, runs int, pmu bool, host string)
 		a = append(a, "--host", host)
 	}
 	for _, v := range variants {
-		a = append(a, v+"="+filepath.Join(dir, p.Pilot+"-"+v))
-		a = append(a, p.Args...)
+		// startbench takes each command as ONE argument: label=path arg arg.
+		a = append(a, strings.Join(append([]string{v + "=" + filepath.Join(dir, p.Pilot+"-"+v)}, p.Args...), " "))
 	}
 	return append(a, "bare="+filepath.Join(dir, "bare"))
 }
@@ -98,6 +100,7 @@ func build(dir string, w io.Writer) error {
 func RootCmd() *cobra.Command {
 	var dir, host string
 	var rounds, runs int
+	var maxLoad float64
 	var run, pmu bool
 	cmd := &cobra.Command{
 		Use:          "ceilingbuild",
@@ -116,7 +119,7 @@ func RootCmd() *cobra.Command {
 				return err
 			}
 			for _, p := range paths {
-				a := startbenchArgs(dir, p, rounds, runs, pmu, host)
+				a := startbenchArgs(dir, p, rounds, runs, pmu, host, maxLoad)
 				fmt.Fprintf(w, "offload %v\n", a)
 				if !run {
 					continue
@@ -139,6 +142,7 @@ func RootCmd() *cobra.Command {
 	f.StringVar(&host, "host", "", "ssh host of offload (default offload's own)")
 	f.IntVar(&rounds, "rounds", 400, "measured rounds")
 	f.IntVar(&runs, "runs", 1, "repeat the interleaved measurement")
+	f.Float64Var(&maxLoad, "max-load", 8, "refuse to time when the host's 1-minute load is above this")
 	f.BoolVar(&run, "run", false, "run startbench (otherwise only build and print the command lines)")
 	f.BoolVar(&pmu, "pmu-sudo", false, "read the PMU counters through offload's sudo wrapper")
 	return cmd

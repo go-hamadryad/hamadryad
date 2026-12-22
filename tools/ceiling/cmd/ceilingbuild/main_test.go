@@ -11,14 +11,18 @@ import (
 )
 
 func TestStartbenchArgs(t *testing.T) {
-	got := strings.Join(startbenchArgs("/d", paths[2], 400, 1, false, ""), " ")
-	want := "startbench --rounds 400 --copies 3 --baseline up " +
+	args := startbenchArgs("/d", paths[2], 400, 1, false, "", 8)
+	if len(args) != 13 || args[9] != "up=/d/fwimg-up info x" {
+		t.Errorf("each command must be ONE argument: %q", args)
+	}
+	got := strings.Join(args, " ")
+	want := "startbench --rounds 400 --copies 3 --baseline up --max-load 8 " +
 		"up=/d/fwimg-up info x ham=/d/fwimg-ham info x min=/d/fwimg-min info x bare=/d/bare"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	got = strings.Join(startbenchArgs("/d", paths[3], 10, 3, true, "h"), " ")
-	for _, s := range []string{"--runs 3", "--pmu-sudo", "--host h", "up=/d/stamp-up --pretool"} {
+	got = strings.Join(startbenchArgs("/d", paths[3], 10, 3, true, "h", 4.5), " ")
+	for _, s := range []string{"--runs 3", "--pmu-sudo", "--host h", "--max-load 4.5", "up=/d/stamp-up --pretool"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("%q missing from %s", s, got)
 		}
