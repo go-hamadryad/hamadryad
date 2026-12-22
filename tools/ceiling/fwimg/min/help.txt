@@ -1,0 +1,64 @@
+fwimg converts an image for a target that is loaded at a fixed address from one
+format to another: ELF, Intel HEX, Motorola S-record, legacy U-Boot uImage or
+a raw binary in; a flat binary (like objcopy -O binary), a Motorola S-record
+(objcopy -O srec), an Intel HEX file (objcopy -O ihex) or a legacy U-Boot
+uImage (like mkimage) out. No binutils, no U-Boot tools.
+
+Usage:
+  fwimg [flags] INPUT
+  fwimg [command]
+
+Examples:
+  fwimg -O binary -o kernel.img kernel.elf
+  fwimg info uImage
+
+Available Commands:
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
+  info        sub
+  verify      sub
+
+Flags:
+      --adjust-vma int               alias of --change-addresses
+      --base string                  load address of a raw binary input
+      --change-addresses int         add to every section address
+      --change-start int             add to the start address
+      --crlf[=true|false]            end the lines with CR LF
+      --entry string                 entry address
+      --fit-add stringArray          fit: add an image
+      --fit-align string             fit: alignment
+      --fit-external[=true|false]    fit: keep the images after the device tree
+      --fit-hash string              fit: hash algorithms (default "sha256")
+      --fit-position string          fit: absolute position
+      --gap-fill string              fill the gaps
+      --gap-warn uint                warn on stderr (default 8)
+  -h, --help[=true|false]            help for fwimg
+      --ihex-mode string             Intel HEX address records (default "linear")
+  -I, --input-target string          input format
+      --load string                  load address
+      --manifest string              write a JSON manifest
+      --max-size string              largest image
+      --name string                  image name
+      --no-verify[=true|false]       do not read the output back
+  -j, --only-section stringArray     keep only the sections
+  -o, --output string                output file (required)
+  -O, --output-target string         output format (default "binary")
+      --pad string                   gap fill byte
+      --pad-to string                pad the image
+      --region stringArray           memory region
+  -R, --remove-section stringArray   drop the sections
+      --set-start string             alias of --entry
+      --srec-addr-len string         S-record address length (default "32")
+      --srec-count[=true|false]      write an S5/S6 count record
+      --time string                  uimage creation time
+      --uf2-family string            UF2 family
+      --uimage-arch string           uimage arch
+      --uimage-comp string           uimage payload compression (default "none")
+      --uimage-os uint8              uimage OS code
+      --uimage-type uint8            uimage type code
+      --use-vaddr[=true|false]       place segments by virtual address
+      --verilog-data-width int       Verilog data width (default 1)
+      --verilog-endian string        Verilog byte order
+      --version[=true|false]         print the version
+
+Use "fwimg [command] --help" for more information about a command.
