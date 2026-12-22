@@ -10,7 +10,7 @@ mean the variant is not worth building.
 
 The ceiling is real and well above the A/A floor. On every path measured,
 the minimal variant is 112 to 167 us faster than hamadryad (floor 10.7 to
-21.0 us), i.e. 11.8 to 16.5 % of the hamadryad start-up and 7.1 to 14.2 times the floor. About 80 % of that gap
+21.0 us), i.e. 11.8 to 16.5 % of the hamadryad start-up and 7.2 to 14.1 times the floor. About 80 % of that gap
 is shared by a bare `func main(){}`: it is binary size and runtime
 page-faulting, not parsing.
 
@@ -79,7 +79,7 @@ stamp up 3,815,649, ham 3,484,556, min 2,428,767.
 Construction/parsing versus size and faults (README origin/main
 README.md:539-545):
 
-- Distance up to bare is 200 to 300 us; ham captures 50 to 95 us of it.
+- Distance up to bare is 200 to 300 us; ham captures 58 to 96 us of it.
 - Of the remaining ham to min gap (112 to 167 us), the fault delta is
   43 to 52 minflt (ham 214-225, min 169-173) and the binary shrinks by
   about 1.1 MB. Allocations drop from 40-179 to about 0, but at about
