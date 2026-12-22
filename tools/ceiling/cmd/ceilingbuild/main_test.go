@@ -121,12 +121,6 @@ func TestFailuresAreReported(t *testing.T) {
 			t.Errorf("got %v", err)
 		}
 	})
-	t.Run("stat", func(t *testing.T) {
-		fake(t, func(string, string, io.Writer) error { return nil }, nil)
-		if _, err := execute("--out", t.TempDir()); err == nil {
-			t.Error("want an error when the binary is missing")
-		}
-	})
 	t.Run("stat error is returned, not a panic", func(t *testing.T) {
 		// The stub returns a USABLE FileInfo together with the error, so that a
 		// build without the guard carries on and succeeds: the mutant that
