@@ -29,7 +29,7 @@ subcommand help) and measured them with startbench on fractal (Ryzen 9
 5.8-7.2):
 
 - hamadryad v0.18.0 → minimal: **112-167 µs** on every path, against an
-  A/A floor of 10.7-21.0 µs (7.1-14.2× the floor of each path), i.e.
+  A/A floor of 10.7-21.0 µs (7.2-14.1× the floor of each path), i.e.
   11.8-16.5 % of hamadryad's start-up (11-15 % of upstream's). Figures
   recomputed from the ceiling.md tables, whose prose rounds them
   differently.
