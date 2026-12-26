@@ -1,0 +1,60 @@
+# startbench
+
+- host: (name removed: shared EPYC 7702 VM)
+- cpu: AMD EPYC 7702 64-Core Processor
+- kernel: 6.12.118+deb13-cloud-amd64
+- go: go1.27.5 (driver); built with: ham go1.27.5, notemplate go1.27.5, nonet go1.27.5, nocsv go1.27.5, all3 go1.27.5, min go1.27.5
+- pin: cpu 0 (no SMT sibling)
+- load: 5.76 at start, 5.62 at end (gate 8.00)
+- rounds: 50 (+5 warm-up), order shuffled every round, seed 1798303812355970000
+- copy creation order (rank=label, shuffled from the seed): 1=ham#2, 2=notemplate#2, 3=nonet#2, 4=nonet#1, 5=nocsv#2, 6=all3#2, 7=min#1, 8=all3#1, 9=notemplate#1, 10=min#2, 11=ham#1, 12=nocsv#1
+- A/A floor: 95th percentile of |median difference| over 1000 seeded bootstrap draws from each A/A pair's pooled rounds, never below the observed twin gap
+- A/A pairs: ham#1/ham#2, notemplate#1/notemplate#2, nonet#1/nonet#2, nocsv#1/nocsv#2, all3#1/all3#2, min#1/min#2
+
+| label | median µs | p10 | p90 | Δ vs ham | verdict |
+|---|---:|---:|---:|---:|---|
+| ham#1 | 1660.5 | 1525.8 | 1965.8 | - | baseline |
+| ham#2 | 1553.5 | 1437.5 | 1805.1 | - | baseline |
+| notemplate#1 | 1572.8 | 1437.3 | 1755.7 | -87.7 (-5.3%) | this copy only: below floor |
+| notemplate#2 | 1559.8 | 1425.7 | 1792.1 | +6.3 (+0.4%) | this copy only: below floor |
+| nonet#1 | 1707.8 | 1530.0 | 2178.8 | +47.3 (+2.9%) | this copy only: below floor |
+| nonet#2 | 1680.6 | 1444.8 | 1962.1 | +127.1 (+8.2%) | this copy only: slower |
+| nocsv#1 | 1672.4 | 1501.9 | 1949.1 | +12.0 (+0.7%) | this copy only: below floor |
+| nocsv#2 | 1606.7 | 1453.2 | 1931.0 | +53.1 (+3.4%) | this copy only: below floor |
+| all3#1 | 1560.8 | 1377.1 | 1841.5 | -99.6 (-6.0%) | this copy only: below floor |
+| all3#2 | 1582.6 | 1392.3 | 1879.7 | +29.0 (+1.9%) | this copy only: below floor |
+| min#1 | 1382.5 | 1274.8 | 1736.1 | -277.9 (-16.7%) | this copy only: faster |
+| min#2 | 1497.2 | 1313.6 | 1775.4 | -56.3 (-3.6%) | this copy only: below floor |
+
+A/A floor: 114.7 µs (95th percentile of |median difference| over 1000 seeded bootstrap draws from each A/A pair's pooled rounds, never below the observed twin gap; observed twin gaps: ham#1/ham#2 106.9 notemplate#1/notemplate#2 13.0 nonet#1/nonet#2 27.2 nocsv#1/nocsv#2 65.7 all3#1/all3#2 21.8 min#1/min#2 114.7). A difference not above the floor is "not measurable", never a gain.
+
+Verdict per variant: each ran as 2 byte-identical copies, copy k against copy k of ham; faster or slower only when ALL copies agree in sign and each clears the floor, otherwise "not measurable".
+
+| variant | Δ µs per copy | verdict |
+|---|---|---|
+| notemplate | -87.7, +6.3 | not measurable |
+| nonet | +47.3, +127.1 | not measurable |
+| nocsv | +12.0, +53.1 | not measurable |
+| all3 | -99.6, +29.0 | not measurable |
+| min | -277.9, -56.3 | not measurable |
+
+Resource usage of the child from wait4 (getrusage): COUNTS, not times; median of the timed rounds, Δ against ham.
+
+| label | minflt | majflt | nvcsw | nivcsw |
+|---|---:|---:|---:|---:|
+| ham#1 | 117 | 0 | 6 | 4 |
+| ham#2 | 117 | 0 | 6 | 2 |
+| notemplate#1 | 114 (-3) | 0 (+0) | 6 (+0) | 3 (-1) |
+| notemplate#2 | 114 (-3) | 0 (+0) | 6 (+0) | 2 (+0) |
+| nonet#1 | 115 (-2) | 0 (+0) | 6 (+1) | 5 (+1) |
+| nonet#2 | 115 (-2) | 0 (+0) | 6 (+0) | 4 (+3) |
+| nocsv#1 | 117 (+0) | 0 (+0) | 7 (+1) | 5 (+1) |
+| nocsv#2 | 117 (+0) | 0 (+0) | 6 (+0) | 1 (-1) |
+| all3#1 | 109 (-8) | 0 (+0) | 6 (+0) | 4 (-1) |
+| all3#2 | 109 (-8) | 0 (+0) | 6 (+0) | 4 (+2) |
+| min#1 | 98 (-19) | 0 (+0) | 6 (+0) | 2 (-2) |
+| min#2 | 98 (-19) | 0 (+0) | 6 (+0) | 3 (+1) |
+
+maxrss is not reported: the child is started with vfork semantics, so wait4's ru_maxrss inherits the driver's peak and is not the child's.
+
+PMU unavailable (perf stat failed: exit status 255; perf said: tool security' document: https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html perf_event_paranoid setting is 3: -1: Allow use of (almost) all events by all users Ignore mlock limit after perf_event_mlock_kb without CAP_IPC_LOCK >= 0: Disallow raw and ftrace function tracepoint access >= 1: Disallow CPU event access >= 2: Disallow kernel profiling To make the adjusted perf_event_paranoid setting permanent preserve it in /etc/sysctl.conf (e.g. kernel.perf_event_paranoid = <setting>))

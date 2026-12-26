@@ -61,6 +61,17 @@ func build(t *testing.T, dir, pkg, name string) string {
 	return bin
 }
 
+// buildIn is build for a package of the module in dir.
+func buildIn(t *testing.T, dir, pkg, bin string) {
+	t.Helper()
+	cmd := exec.Command("go", "build", "-o", bin, pkg)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build %s in %s: %v\n%s", pkg, dir, err, out)
+	}
+}
+
 // TestEquivalence builds the three variants of each pilot and requires the
 // hand-written one (min) and the hamadryad one (ham) to answer every case of
 // the table exactly as upstream cobra does: same standard output, same

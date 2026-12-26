@@ -1,0 +1,72 @@
+# startbench
+
+- host: fractal
+- cpu: AMD Ryzen 9 7950X 16-Core Processor
+- kernel: 7.0.0-48-generic
+- go: go1.27.5 (driver); built with: up go1.27.5, ham go1.27.5, notemplate go1.27.5, nonet go1.27.5, all3 go1.27.5, min go1.27.5
+- pin: driver thread pinned to cpu 10; SMT sibling [26] is in the lease, neither pinned nor checked idle by this run
+- load: 2.14 at start, 2.50 at end (gate 8.00)
+- rounds: 400 (+5 warm-up), order shuffled every round, seed 1798304392339927000
+- copy creation order (rank=label, shuffled from the seed): 1=all3#3, 2=min#3, 3=notemplate#2, 4=ham#3, 5=all3#1, 6=nonet#1, 7=notemplate#3, 8=all3#2, 9=ham#2, 10=ham#1, 11=up#2, 12=min#2, 13=up#3, 14=nonet#3, 15=nonet#2, 16=min#1, 17=up#1, 18=notemplate#1
+- A/A floor: 95th percentile of |median difference| over 1000 seeded bootstrap draws from each A/A pair's pooled rounds, never below the observed twin gap
+- A/A pairs: up#1/up#2, up#1/up#3, up#2/up#3, ham#1/ham#2, ham#1/ham#3, ham#2/ham#3, notemplate#1/notemplate#2, notemplate#1/notemplate#3, notemplate#2/notemplate#3, nonet#1/nonet#2, nonet#1/nonet#3, nonet#2/nonet#3, all3#1/all3#2, all3#1/all3#3, all3#2/all3#3, min#1/min#2, min#1/min#3, min#2/min#3
+
+| label | median µs | p10 | p90 | Δ vs ham | verdict |
+|---|---:|---:|---:|---:|---|
+| up#1 | 998.8 | 981.5 | 1090.1 | +67.7 (+7.3%) | this copy only: slower |
+| up#2 | 1002.8 | 984.4 | 1094.4 | +68.1 (+7.3%) | this copy only: slower |
+| up#3 | 998.1 | 980.8 | 1095.9 | +70.3 (+7.6%) | this copy only: slower |
+| ham#1 | 931.2 | 915.8 | 1014.4 | - | baseline |
+| ham#2 | 934.7 | 916.8 | 1016.2 | - | baseline |
+| ham#3 | 927.8 | 913.1 | 1014.3 | - | baseline |
+| notemplate#1 | 923.4 | 908.3 | 1022.5 | -7.8 (-0.8%) | this copy only: faster |
+| notemplate#2 | 923.8 | 907.1 | 1013.4 | -10.9 (-1.2%) | this copy only: faster |
+| notemplate#3 | 923.8 | 907.8 | 1018.1 | -4.0 (-0.4%) | this copy only: below floor |
+| nonet#1 | 928.0 | 911.0 | 1017.9 | -3.1 (-0.3%) | this copy only: below floor |
+| nonet#2 | 925.3 | 910.7 | 1023.6 | -9.4 (-1.0%) | this copy only: faster |
+| nonet#3 | 922.9 | 908.5 | 993.1 | -4.9 (-0.5%) | this copy only: below floor |
+| all3#1 | 907.7 | 892.2 | 990.4 | -23.5 (-2.5%) | this copy only: faster |
+| all3#2 | 907.8 | 890.2 | 997.0 | -26.9 (-2.9%) | this copy only: faster |
+| all3#3 | 905.0 | 890.3 | 992.4 | -22.8 (-2.5%) | this copy only: faster |
+| min#1 | 810.7 | 797.3 | 900.2 | -120.5 (-12.9%) | this copy only: faster |
+| min#2 | 811.4 | 797.6 | 896.0 | -123.3 (-13.2%) | this copy only: faster |
+| min#3 | 811.4 | 798.6 | 905.2 | -116.4 (-12.5%) | this copy only: faster |
+
+A/A floor: 6.9 µs (95th percentile of |median difference| over 1000 seeded bootstrap draws from each A/A pair's pooled rounds, never below the observed twin gap; observed twin gaps: up#1/up#2 4.0 up#1/up#3 0.8 up#2/up#3 4.8 ham#1/ham#2 3.5 ham#1/ham#3 3.4 ham#2/ham#3 6.9 notemplate#1/notemplate#2 0.4 notemplate#1/notemplate#3 0.4 notemplate#2/notemplate#3 0.0 nonet#1/nonet#2 2.8 nonet#1/nonet#3 5.1 nonet#2/nonet#3 2.3 all3#1/all3#2 0.1 all3#1/all3#3 2.7 all3#2/all3#3 2.8 min#1/min#2 0.7 min#1/min#3 0.7 min#2/min#3 0.0). A difference not above the floor is "not measurable", never a gain.
+
+Verdict per variant: each ran as 3 byte-identical copies, copy k against copy k of ham; faster or slower only when ALL copies agree in sign and each clears the floor, otherwise "not measurable".
+
+| variant | Δ µs per copy | verdict |
+|---|---|---|
+| up | +67.7, +68.1, +70.3 | slower |
+| notemplate | -7.8, -10.9, -4.0 | not measurable |
+| nonet | -3.1, -9.4, -4.9 | not measurable |
+| all3 | -23.5, -26.9, -22.8 | faster |
+| min | -120.5, -123.3, -116.4 | faster |
+
+Resource usage of the child from wait4 (getrusage): COUNTS, not times; median of the timed rounds, Δ against ham.
+
+| label | minflt | majflt | nvcsw | nivcsw |
+|---|---:|---:|---:|---:|
+| up#1 | 244 (+28) | 0 (+0) | 7 (+1) | 6 (+1) |
+| up#2 | 245 (+28) | 0 (+0) | 7 (+1) | 6 (+1) |
+| up#3 | 245 (+28) | 0 (+0) | 7 (+1) | 6 (+1) |
+| ham#1 | 217 | 0 | 6 | 5 |
+| ham#2 | 217 | 0 | 6 | 5 |
+| ham#3 | 217 | 0 | 6 | 5 |
+| notemplate#1 | 214 (-3) | 0 (+0) | 6 (+0) | 5 (+0) |
+| notemplate#2 | 214 (-3) | 0 (+0) | 6 (+0) | 5 (+0) |
+| notemplate#3 | 214 (-3) | 0 (+0) | 6 (+0) | 5 (+0) |
+| nonet#1 | 216 (-1) | 0 (+0) | 6 (+0) | 5 (+0) |
+| nonet#2 | 216 (-1) | 0 (+0) | 6 (+0) | 5 (+0) |
+| nonet#3 | 216 (-1) | 0 (+0) | 6 (+0) | 5 (+0) |
+| all3#1 | 210 (-7) | 0 (+0) | 6 (+0) | 5 (+0) |
+| all3#2 | 210 (-7) | 0 (+0) | 6 (+0) | 5 (+0) |
+| all3#3 | 210 (-7) | 0 (+0) | 6 (+0) | 5 (+0) |
+| min#1 | 174 (-43) | 0 (+0) | 5 (-1) | 4 (-1) |
+| min#2 | 174 (-43) | 0 (+0) | 5 (-1) | 4 (-1) |
+| min#3 | 174 (-43) | 0 (+0) | 5 (-1) | 4 (-1) |
+
+maxrss is not reported: the child is started with vfork semantics, so wait4's ru_maxrss inherits the driver's peak and is not the child's.
+
+PMU unavailable (cycles:k is "<not supported>")

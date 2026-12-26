@@ -41,6 +41,10 @@ import (
 const (
 	cobraPath = "github.com/spf13/cobra"
 	pflagPath = "github.com/spf13/pflag"
+	// hamadryadPath is the module that carries both libraries under its own
+	// import paths; its symbols are reported as hamadryad/cobra.X, apart from
+	// spf13's, because a change to them reaches different programs.
+	hamadryadPath = "github.com/go-hamadryad/hamadryad"
 )
 
 var osExit = os.Exit
@@ -54,10 +58,18 @@ var cloneURL = func(r repoRef) string { return "https://github.com/" + r.String(
 
 // tracked reports whether an import path belongs to the two libraries.
 func tracked(path string) bool {
+	if rest, ok := strings.CutPrefix(path, hamadryadPath+"/"); ok {
+		return rest == "cobra" || rest == "pflag" || strings.HasPrefix(rest, "cobra/") || strings.HasPrefix(rest, "pflag/")
+	}
 	return path == cobraPath || path == pflagPath || strings.HasPrefix(path, cobraPath+"/")
 }
 
-func short(path string) string { return strings.TrimPrefix(path, "github.com/spf13/") }
+func short(path string) string {
+	if rest, ok := strings.CutPrefix(path, hamadryadPath+"/"); ok {
+		return "hamadryad/" + rest
+	}
+	return strings.TrimPrefix(path, "github.com/spf13/")
+}
 
 // use is one identifier resolving to a tracked object.
 type use struct {
@@ -194,7 +206,7 @@ func collect(fset *token.FileSet, files []*ast.File, info *types.Info, add func(
 
 // costly says why a use would sit outside a compile-time core, or "".
 func costly(u use) string {
-	sym := u.Symbol
+	sym := strings.TrimPrefix(u.Symbol, "hamadryad/")
 	name := sym[strings.LastIndex(sym, ".")+1:]
 	has := func(subs ...string) bool {
 		for _, s := range subs {
@@ -285,7 +297,7 @@ func modules(root string) ([]string, error) {
 			return nil
 		}
 		for _, r := range mf.Require {
-			if tracked(r.Mod.Path) {
+			if tracked(r.Mod.Path) || r.Mod.Path == hamadryadPath {
 				out = append(out, filepath.Dir(path))
 				break
 			}

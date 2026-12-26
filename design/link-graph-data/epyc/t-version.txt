@@ -1,0 +1,72 @@
+# startbench
+
+- host: (name removed: shared EPYC 7702 VM)
+- cpu: AMD EPYC 7702 64-Core Processor
+- kernel: 6.12.118+deb13-cloud-amd64
+- go: go1.27.5 (driver); built with: ham go1.27.5, notemplate go1.27.5, nonet go1.27.5, nocsv go1.27.5, all3 go1.27.5, min go1.27.5
+- pin: cpu 21 (no SMT sibling)
+- load: 5.09 at start, 5.30 at end (gate 8.00)
+- rounds: 400 (+5 warm-up), order shuffled every round, seed 1798303753630090000
+- copy creation order (rank=label, shuffled from the seed): 1=nonet#1, 2=nonet#3, 3=ham#1, 4=all3#2, 5=ham#2, 6=min#2, 7=nocsv#1, 8=min#3, 9=notemplate#1, 10=notemplate#3, 11=min#1, 12=nonet#2, 13=nocsv#3, 14=notemplate#2, 15=nocsv#2, 16=all3#3, 17=ham#3, 18=all3#1
+- A/A floor: 95th percentile of |median difference| over 1000 seeded bootstrap draws from each A/A pair's pooled rounds, never below the observed twin gap
+- A/A pairs: ham#1/ham#2, ham#1/ham#3, ham#2/ham#3, notemplate#1/notemplate#2, notemplate#1/notemplate#3, notemplate#2/notemplate#3, nonet#1/nonet#2, nonet#1/nonet#3, nonet#2/nonet#3, nocsv#1/nocsv#2, nocsv#1/nocsv#3, nocsv#2/nocsv#3, all3#1/all3#2, all3#1/all3#3, all3#2/all3#3, min#1/min#2, min#1/min#3, min#2/min#3
+
+| label | median µs | p10 | p90 | Δ vs ham | verdict |
+|---|---:|---:|---:|---:|---|
+| ham#1 | 1058.1 | 918.7 | 1738.3 | - | baseline |
+| ham#2 | 1084.5 | 909.0 | 1712.9 | - | baseline |
+| ham#3 | 1094.3 | 942.0 | 1725.3 | - | baseline |
+| notemplate#1 | 1049.6 | 892.7 | 1608.4 | -8.5 (-0.8%) | this copy only: below floor |
+| notemplate#2 | 997.5 | 891.8 | 1641.5 | -87.1 (-8.0%) | this copy only: below floor |
+| notemplate#3 | 990.1 | 883.4 | 1583.9 | -104.2 (-9.5%) | this copy only: below floor |
+| nonet#1 | 1064.4 | 910.9 | 1732.8 | +6.3 (+0.6%) | this copy only: below floor |
+| nonet#2 | 1138.4 | 940.5 | 1818.1 | +53.8 (+5.0%) | this copy only: below floor |
+| nonet#3 | 1030.4 | 908.6 | 1594.1 | -63.9 (-5.8%) | this copy only: below floor |
+| nocsv#1 | 1151.7 | 973.9 | 1770.2 | +93.6 (+8.8%) | this copy only: below floor |
+| nocsv#2 | 1036.8 | 902.8 | 1711.3 | -47.8 (-4.4%) | this copy only: below floor |
+| nocsv#3 | 1089.3 | 925.7 | 1713.7 | -5.0 (-0.5%) | this copy only: below floor |
+| all3#1 | 988.8 | 843.9 | 1598.4 | -69.3 (-6.5%) | this copy only: below floor |
+| all3#2 | 1020.2 | 855.0 | 1658.5 | -64.3 (-5.9%) | this copy only: below floor |
+| all3#3 | 1085.3 | 918.5 | 1738.3 | -9.0 (-0.8%) | this copy only: below floor |
+| min#1 | 947.8 | 798.3 | 1522.6 | -110.2 (-10.4%) | this copy only: below floor |
+| min#2 | 957.2 | 814.1 | 1530.8 | -127.4 (-11.7%) | this copy only: faster |
+| min#3 | 915.4 | 786.7 | 1533.3 | -178.8 (-16.3%) | this copy only: faster |
+
+A/A floor: 114.9 µs (95th percentile of |median difference| over 1000 seeded bootstrap draws from each A/A pair's pooled rounds, never below the observed twin gap; observed twin gaps: ham#1/ham#2 26.5 ham#1/ham#3 36.2 ham#2/ham#3 9.7 notemplate#1/notemplate#2 52.1 notemplate#1/notemplate#3 59.5 notemplate#2/notemplate#3 7.4 nonet#1/nonet#2 74.0 nonet#1/nonet#3 34.0 nonet#2/nonet#3 108.0 nocsv#1/nocsv#2 114.9 nocsv#1/nocsv#3 62.4 nocsv#2/nocsv#3 52.5 all3#1/all3#2 31.4 all3#1/all3#3 96.5 all3#2/all3#3 65.1 min#1/min#2 9.3 min#1/min#3 32.4 min#2/min#3 41.8). A difference not above the floor is "not measurable", never a gain.
+
+Verdict per variant: each ran as 3 byte-identical copies, copy k against copy k of ham; faster or slower only when ALL copies agree in sign and each clears the floor, otherwise "not measurable".
+
+| variant | Δ µs per copy | verdict |
+|---|---|---|
+| notemplate | -8.5, -87.1, -104.2 | not measurable |
+| nonet | +6.3, +53.8, -63.9 | not measurable |
+| nocsv | +93.6, -47.8, -5.0 | not measurable |
+| all3 | -69.3, -64.3, -9.0 | not measurable |
+| min | -110.2, -127.4, -178.8 | not measurable |
+
+Resource usage of the child from wait4 (getrusage): COUNTS, not times; median of the timed rounds, Δ against ham.
+
+| label | minflt | majflt | nvcsw | nivcsw |
+|---|---:|---:|---:|---:|
+| ham#1 | 118 | 0 | 6 | 1 |
+| ham#2 | 118 | 0 | 6 | 1 |
+| ham#3 | 118 | 0 | 6 | 1 |
+| notemplate#1 | 114 (-4) | 0 (+0) | 6 (+0) | 1 (+0) |
+| notemplate#2 | 114 (-4) | 0 (+0) | 6 (+0) | 1 (+0) |
+| notemplate#3 | 114 (-4) | 0 (+0) | 6 (+0) | 1 (+0) |
+| nonet#1 | 117 (-1) | 0 (+0) | 6 (+0) | 1 (+0) |
+| nonet#2 | 117 (-1) | 0 (+0) | 6 (+0) | 1 (+0) |
+| nonet#3 | 117 (-1) | 0 (+0) | 6 (+0) | 1 (+0) |
+| nocsv#1 | 118 (+0) | 0 (+0) | 6 (+0) | 2 (+1) |
+| nocsv#2 | 118 (+0) | 0 (+0) | 6 (+0) | 1 (+0) |
+| nocsv#3 | 118 (+0) | 0 (+0) | 6 (+0) | 1 (+0) |
+| all3#1 | 112 (-6) | 0 (+0) | 6 (+0) | 1 (+0) |
+| all3#2 | 112 (-6) | 0 (+0) | 6 (+0) | 1 (+0) |
+| all3#3 | 112 (-6) | 0 (+0) | 6 (+0) | 2 (+1) |
+| min#1 | 102 (-16) | 0 (+0) | 6 (+0) | 1 (+0) |
+| min#2 | 102 (-16) | 0 (+0) | 6 (+0) | 1 (+0) |
+| min#3 | 102 (-16) | 0 (+0) | 6 (+0) | 1 (+0) |
+
+maxrss is not reported: the child is started with vfork semantics, so wait4's ru_maxrss inherits the driver's peak and is not the child's.
+
+PMU unavailable (perf stat failed: exit status 255; perf said: tool security' document: https://www.kernel.org/doc/html/latest/admin-guide/perf-security.html perf_event_paranoid setting is 3: -1: Allow use of (almost) all events by all users Ignore mlock limit after perf_event_mlock_kb without CAP_IPC_LOCK >= 0: Disallow raw and ftrace function tracepoint access >= 1: Disallow CPU event access >= 2: Disallow kernel profiling To make the adjusted perf_event_paranoid setting permanent preserve it in /etc/sysctl.conf (e.g. kernel.perf_event_paranoid = <setting>))
