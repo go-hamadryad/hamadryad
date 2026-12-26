@@ -45,14 +45,19 @@ func Generate(repo, dir string, v Variant) (string, error) {
 			return "", err
 		}
 	}
-	for _, f := range [][2]string{
-		{"go.mod", ""},
-		{"tools/ceiling/go.mod", "\nreplace github.com/go-hamadryad/hamadryad => ../..\n"},
-		{"tools/ceiling/go.sum", ""},
-	} {
-		if err := copyFile(filepath.Join(repo, f[0]), filepath.Join(dir, f[0]), f[1]); err != nil {
+	for _, f := range []string{"go.mod", "tools/ceiling/go.mod", "tools/ceiling/go.sum"} {
+		if err := copyFile(filepath.Join(repo, f), filepath.Join(dir, f)); err != nil {
 			return "", err
 		}
+	}
+	mod := filepath.Join(dir, "tools/ceiling/go.mod")
+	b, err := readFile(mod)
+	if err != nil {
+		return "", err
+	}
+	b = append(b, "\nreplace github.com/go-hamadryad/hamadryad => ../..\n"...)
+	if err := writeFile(mod, b, 0o644); err != nil {
+		return "", err
 	}
 	for _, e := range v.Edits {
 		if err := e(dir); err != nil {
@@ -79,12 +84,18 @@ func copyGo(from, to string) error {
 		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		return copyFile(p, filepath.Join(to, rel), "")
+		return copyFile(p, filepath.Join(to, rel))
 	})
 }
 
-// copyFile writes the content of from, followed by suffix, to to.
-func copyFile(from, to, suffix string) error {
+// readFile and writeFile rewrite the copied go.mod. A test replaces them: the
+// file was written a moment before, so nothing else makes them fail.
+var (
+	readFile  = os.ReadFile
+	writeFile = os.WriteFile
+)
+
+func copyFile(from, to string) error {
 	b, err := os.ReadFile(from)
 	if err != nil {
 		return err
@@ -92,7 +103,7 @@ func copyFile(from, to, suffix string) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(to, append(b, suffix...), 0o644)
+	return os.WriteFile(to, b, 0o644)
 }
 
 // replace substitutes old by new in file, refusing unless old occurs exactly

@@ -85,6 +85,17 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 	boom := errors.New("boom")
+	oldRead, oldWrite := readFile, writeFile
+	defer func() { readFile, writeFile = oldRead, oldWrite }()
+	readFile = func(string) ([]byte, error) { return nil, boom }
+	if _, err := Generate(tree(t, fakeRepo()), t.TempDir(), Variant{}); !errors.Is(err, boom) {
+		t.Errorf("go.mod unread: %v", err)
+	}
+	readFile, writeFile = oldRead, func(string, []byte, fs.FileMode) error { return boom }
+	if _, err := Generate(tree(t, fakeRepo()), t.TempDir(), Variant{}); !errors.Is(err, boom) {
+		t.Errorf("go.mod unwritten: %v", err)
+	}
+	writeFile = oldWrite
 	_, err = Generate(tree(t, fakeRepo()), t.TempDir(), Variant{Name: "v", Edits: []func(string) error{func(string) error { return boom }}})
 	if !errors.Is(err, boom) || !strings.HasPrefix(err.Error(), "variant v: ") {
 		t.Errorf("failing edit: %v", err)
@@ -110,14 +121,14 @@ func TestCopyGo(t *testing.T) {
 func TestCopyFileRefuses(t *testing.T) {
 	root := tree(t, map[string]string{"f": "x"})
 	to := filepath.Join(root, "out")
-	if err := copyFile(filepath.Join(root, "absent"), to, ""); !errors.Is(err, fs.ErrNotExist) {
+	if err := copyFile(filepath.Join(root, "absent"), to); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("absent source: %v", err)
 	}
 	if _, err := os.Stat(to); err == nil {
 		t.Error("a destination was written for an absent source")
 	}
 	var pe *fs.PathError
-	if err := copyFile(filepath.Join(root, "f"), filepath.Join(root, "f/sub/g"), ""); !errors.As(err, &pe) || pe.Op != "mkdir" {
+	if err := copyFile(filepath.Join(root, "f"), filepath.Join(root, "f/sub/g")); !errors.As(err, &pe) || pe.Op != "mkdir" {
 		t.Errorf("parent is a file: %v", err)
 	}
 }
@@ -228,5 +239,8 @@ func TestCutFlags(t *testing.T) {
 		if name, rm := cutFlags(in); name != "a" || rm != want {
 			t.Errorf("cutFlags(%q) = %q, %v", in, name, rm)
 		}
+	}
+	if name, rm := cutFlags("a <UsedInIface> <UsedInIface> <UsedInIface>"); name != "" || rm {
+		t.Errorf("three flags: %q, %v", name, rm)
 	}
 }

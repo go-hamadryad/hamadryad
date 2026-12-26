@@ -113,15 +113,21 @@ func ReadDeps(r io.Reader) (Deps, error) {
 	return d, sc.Err()
 }
 
-// cutFlags removes the linker's two flags from a name, in whichever order.
+// cutFlags removes the linker's two flags from a name, in whichever order. A
+// name that still carries one after both passes is not a linker's: it is
+// refused with an empty name.
 func cutFlags(s string) (name string, reflectMethod bool) {
-	for range 2 {
-		s = strings.TrimSuffix(s, " <UsedInIface>")
-		var cut bool
-		s, cut = strings.CutSuffix(s, " <ReflectMethod>")
-		reflectMethod = reflectMethod || cut
+	for range 3 {
+		switch {
+		case strings.HasSuffix(s, " <UsedInIface>"):
+			s = strings.TrimSuffix(s, " <UsedInIface>")
+		case strings.HasSuffix(s, " <ReflectMethod>"):
+			s, reflectMethod = strings.TrimSuffix(s, " <ReflectMethod>"), true
+		default:
+			return s, reflectMethod
+		}
 	}
-	return s, reflectMethod
+	return "", false
 }
 
 // Chain is the path by which sym was reached, root first.
