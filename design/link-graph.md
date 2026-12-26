@@ -38,7 +38,10 @@ there): the variants are built from a copy of the repository, with `-trimpath`.
   `notemplate` variant that keeps only `import _ "text/template"` is 2,527,952
   bytes loaded, against 2,527,976 for `ham`: the whole saving comes from the
   import, none of it from the calls.
-- Wall time of the variants: **no difference could be resolved** (see Timing).
+- Wall time (see Timing): removing template and net together (`all three`) is
+  **20.8 to 36.1 us faster** than `ham`, resolved on every path timed, 2.5 to
+  3.6 % of a start. Removing `text/template` alone gains about 4 us on one path
+  and is not resolved on the others; removing `net` alone is never resolved.
 
 ## Attribution of ham - min (fwimg, loaded bytes)
 
@@ -132,47 +135,106 @@ program that stores `cobra.AddTemplateFuncs` in a typed function variable
 would not). A `net` tag would remove the IP flag functions, so a program that
 uses them fails to compile with the tag and works without it (inference).
 
+## Another route: a package split
+
+A build tag never reaches a program installed with plain `go install`. A split
+does, on the model of the std flag bridge moved to `pflag/goflag`
+([drop-in-modules.md](drop-in-modules.md)). Nothing here is implemented.
+
+Shape:
+
+- `cobra` stops importing `text/template`. Its default help, usage and version
+  are already Go code and need no engine.
+- A subpackage, say `cobra/tmpl`, holds the engine and registers it when it is
+  imported. It cannot import `cobra` (the drop-in copy must import it), so both
+  meet in an internal hook package, as `pflag/internal/goflaghook` does.
+- `AddTemplateFuncs` takes `map[string]any`.
+- `dropin/cobra` imports `cobra/tmpl`, so it keeps strict parity. `shimgen`
+  must carry the two new packages: it refuses an import it does not carry.
+
+What breaks for a program that imports `hamadryad/cobra` (read from the code,
+not built):
+
+| when | what |
+|---|---|
+| compile | only a use of `AddTemplateFuncs` as a value of type `func(template.FuncMap)`. A call with a `template.FuncMap` still compiles |
+| run | any non-empty `SetUsageTemplate`, `SetHelpTemplate` or `SetVersionTemplate` without `cobra/tmpl`. This includes editing the default, `SetUsageTemplate(strings.Replace(c.UsageTemplate(), ...))`, and a call made by a third-party library |
+
+The run-time failure must be a panic that names the missing import, never the
+raw template text. It has to happen when the template is **executed**, not in
+`Set*Template`: a library may call the setter from its own `init`, before the
+engine has registered. The price is that the build succeeds and the program
+fails only when that help, usage or version is printed; a test suite that
+prints none of them does not see it.
+
+**Could the generator add the import?** Partly. `hamadryad gen` runs
+`RootCmd()` inside a generated test, and code in `cobra` can see which commands
+then carry a custom template. So it could write a file with
+`import _ ".../cobra/tmpl"`. That file must be **untagged** and committed: the
+files `gen` writes today carry the `hamadryad` build tag, which plain
+`go install` does not set. It would miss a template set after `RootCmd()`
+returns (in `main`, a `PreRun` or `Run`), and does nothing for a program that
+never runs `gen`.
+
+**`net` cannot be split this way.** The IP flag API includes methods of
+`*pflag.FlagSet` (`IPVar`, `GetIP`, `IPNetSlice` and the rest), and Go does not
+let another package declare them. Moving them means replacing methods with
+functions, which breaks source compatibility. So with a split alone `net` stays
+linked, and the saving is that of `notemplate`: 125,326 bytes (inference), with
+no resolved wall-time gain beyond about 4 us on one path.
+
 ## Timing
 
-`offload startbench` on an offload VM (AMD EPYC 7702, kernel 6.12 cloud,
-go1.27.5, one pinned core, 1-minute load 5.1 to 5.8, never above 8), baseline
-`ham`, byte-identical copies as the A/A control:
+`offload startbench` on `fractal`, the host of ceiling.md (AMD Ryzen 9 7950X,
+kernel 7.0.0-48, go1.27.5, one pinned core, 1-minute load 2.1 to 3.8), baseline
+`ham`, 3 byte-identical copies of each binary. Median of the three copies, in
+us against `ham` (negative is faster); **bold** is resolved, the rest is under
+the A/A floor.
 
-| path | rounds x copies | A/A floor | variants against ham | min against ham |
-|---|---|---:|---|---|
-| fwimg `--version` | 400 x 3 | 115 us | not measurable | not measurable (-110 to -179) |
-| fwimg `--help` | 400 x 3 | 143 us | not measurable | not measurable (-111 to -221) |
-| fwimg `info x` | 50 x 2 | 150 us | not measurable | faster (-236, -261) |
+| path | rounds | floor | up | notemplate | nonet | all three | min |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| fwimg `--version` | 400 | 6.9 | **+68.1** | -7.8 | -4.9 | **-23.5** | **-120.5** |
+| fwimg `--help` | 400 | 15.0 | **+97.1** | -3.4 | -8.6 | **-32.0** | **-160.1** |
+| stamp `--pretool` | 400 | 7.4 | **+55.7** | +1.0 | -0.1 | **-27.2** | **-111.3** |
+| fwimg `info x` | 400 | 12.5 | **+73.0** | -9.2 | -6.3 | **-28.6** | **-139.6** |
+| stamp `--help` | 400 | 7.6 | **+64.4** | -6.6 | -10.2 | **-36.1** | **-127.3** |
+| fwimg `--version` | 3000 | 2.6 | | **-4.1** | -1.6 | **-20.8** | |
+| fwimg `--help` | 3000 | 4.4 | | -5.1 | -3.6 | **-22.7** | |
+| stamp `--pretool` | 3000 | 3.2 | | -2.5 | -4.9 | **-26.2** | |
 
-The two stamp paths ran for the fault counts (50 x 2) and resolve no variant
-either (`min` is faster on `--help`, -197 and -440 us). The floor of this shared VM is as large as the whole gap that
-ceiling.md measured on a quiet Zen 4 host, so **whether the saved bytes save
-wall time is not measured**. The page-fault counts are: template and net
-together (the `all three` variant) remove 6 to 8 faults of a 16 to 19 fault
-difference to `min`. These
-counts are lower than ceiling.md's (another host and kernel) and compare only
-within one host. PMU counters were unavailable (`perf_event_paranoid` 3).
+`ham` itself takes 931 to 1009 us on these paths. `all three` closes 20 to 28 %
+of the distance to `min`.
+
+Page faults on `fractal` (`--version`, first copy): up 244, ham 217, notemplate
+214, nonet 216, all three 210, min 174. Over the five paths `all three` removes
+7 to 11 faults of 41 to 51. The counts in the table of variants are from
+another host and compare only within it.
+
+An earlier run on a shared EPYC 7702 VM (load 5.1 to 5.8) had an A/A floor of
+115 to 150 us and resolved no variant.
 
 ## Recommendation
 
-1. **Time `all three` on a quiet host before changing anything.** 283 KB and 6
-   to 8 faults are measured; a wall-time gain is an inference from them.
-2. If it pays, **a build tag for `text/template`**: 125,326 bytes and 3 to 4
-   faults alone, no change for programs that do not set it. Programs that set
-   the tag lose custom templates; the tagged build should refuse them loudly
-   rather than print the template text as the variant does.
-3. Then **a second tag for `net`**: 26,651 bytes alone, 283,186 with the first.
-   Cost with the tag: no IP flags.
+1. **Do not split the package.** It reaches `go install`, but removes only
+   `text/template`, whose gain alone is at most about 4 us, and turns a working
+   custom template into a panic unless the program adds an import.
+2. The gain that is resolved, 20.8 to 36.1 us, needs template **and** `net`
+   gone. The only source-compatible route found is **the two build tags,
+   shipped together**: no change for programs that do not set them. Programs
+   that do lose the IP flags, and custom templates, which the tagged build must
+   refuse loudly. Whether 2.5 to 3.6 % of a start is worth two build variants
+   to test is a product choice.
+3. A program installed with plain `go install` keeps today's size and speed:
+   for it, no compatible route to this gain was found.
 4. Leave `encoding/csv` alone.
 5. `time` (42 KB of symbols) is held by `context.Context` in the cobra API. No
    compatible route was found.
 
-A tag is not reachable for a program that only runs `go install`; such a build
-keeps today's size.
-
 ## Not measured
 
-- Wall time (above).
+- Wall time of template and net without `csv`. `all three` was timed; `csv` is
+  16 bytes of it.
 - Attribution of the unsymbolled 426 KB to packages.
-- Page faults of `up` on this host.
+- A package split: not implemented, so neither its size nor its breakage is
+  tested.
 - Any architecture other than linux/amd64.
