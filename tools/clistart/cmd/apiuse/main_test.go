@@ -164,6 +164,29 @@ func TestCostlyClasses(t *testing.T) {
 	}
 }
 
+func TestHamadryadPathsAreTrackedApart(t *testing.T) {
+	for path, want := range map[string]string{
+		hamadryadPath + "/cobra":        "hamadryad/cobra",
+		hamadryadPath + "/cobra/doc":    "hamadryad/cobra/doc",
+		hamadryadPath + "/pflag":        "hamadryad/pflag",
+		hamadryadPath + "/pflag/goflag": "hamadryad/pflag/goflag",
+		cobraPath:                       "cobra",
+	} {
+		if !tracked(path) || short(path) != want {
+			t.Errorf("%s: tracked %v, short %q, want %q", path, tracked(path), short(path), want)
+		}
+	}
+	for _, path := range []string{hamadryadPath, hamadryadPath + "/dropin", "example.com/cobra"} {
+		if tracked(path) {
+			t.Errorf("%s is tracked", path)
+		}
+	}
+	u := use{Symbol: "hamadryad/pflag.FlagSet.IPVar", Kind: "method", Access: "use"}
+	if got := costly(u); got != "net" {
+		t.Errorf("costly(%s) = %q, want net", u.Symbol, got)
+	}
+}
+
 func TestParseListKeepsOnlyRepositoryLines(t *testing.T) {
 	set := map[repoRef]bool{}
 	in := "go-binfmt/fwimg   v1.10.2  direct github.com/go-binfmt/fwimg\n\n" +
@@ -232,6 +255,7 @@ func TestModulesFindsTheModulesRequiringTheLibraries(t *testing.T) {
 		"go.mod":              req(cobraPath),
 		"sub/go.mod":          req(pflagPath),
 		"doc/go.mod":          req(cobraPath + "/doc"),
+		"ham/go.mod":          req(hamadryadPath),
 		"other/go.mod":        req("example.com/other"),
 		"bad/go.mod":          "this is not a go.mod \x00 {{{\n",
 		"vendor/go.mod":       req(cobraPath),
@@ -256,7 +280,7 @@ func TestModulesFindsTheModulesRequiringTheLibraries(t *testing.T) {
 		}
 	})
 	slices.Sort(got)
-	if want := []string{".", "doc", "sub"}; !slices.Equal(got, want) {
+	if want := []string{".", "doc", "ham", "sub"}; !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }

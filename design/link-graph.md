@@ -42,6 +42,11 @@ there): the variants are built from a copy of the repository, with `-trimpath`.
   **20.8 to 36.1 us faster** than `ham`, resolved on every path timed, 2.5 to
   3.6 % of a start. Removing `text/template` alone gains about 4 us on one path
   and is not resolved on the others; removing `net` alone is never resolved.
+- For plain `go install` there is no route that is source-compatible at the
+  core import path, but there is one that keeps strict parity in the drop-ins:
+  move the net flags and the template setters to subpackages, as was done for
+  std `flag`. None of the 16 scanned repositories that require hamadryad uses a
+  symbol that would move.
 
 ## Attribution of ham - min (fwimg, loaded bytes)
 
@@ -122,7 +127,8 @@ API: Go initialises every imported package, and the import is what costs
 (measured above for `text/template`; inference for `net`). So the linker
 cannot do it, and a closure installed by `Set*Template` would save nothing.
 
-A source-compatible route is therefore a choice of the program's builder:
+A route that keeps the core import path source-compatible is therefore a choice
+of the program's builder:
 
 ```go
 //go:build hamadryad_notemplate   // and the file without the tag: //go:build !hamadryad_notemplate
@@ -135,53 +141,100 @@ program that stores `cobra.AddTemplateFuncs` in a typed function variable
 would not). A `net` tag would remove the IP flag functions, so a program that
 uses them fails to compile with the tag and works without it (inference).
 
-## Another route: a package split
+## Another route: functions in subpackages
 
-A build tag never reaches a program installed with plain `go install`. A split
-does, on the model of the std flag bridge moved to `pflag/goflag`
-([drop-in-modules.md](drop-in-modules.md)). Nothing here is implemented.
+A build tag never reaches a program installed with plain `go install`. Moving
+the API does. This repository already made that trade for std `flag`: the
+`FlagSet` methods that name it became functions in `pflag/goflag`, the core lost
+them, and `shimgen` turns the functions back into methods for the drop-in
+([drop-in-modules.md](drop-in-modules.md), "The std flag bridge"). Speed beats
+parity at the core; the drop-in modules keep strict parity. So the route below
+is **not source-compatible at the core import path, but keeps strict parity in
+the drop-ins**. Nothing here is implemented.
 
-Shape:
+### net: `pflag/netflag`
 
-- `cobra` stops importing `text/template`. Its default help, usage and version
-  are already Go code and need no engine.
-- A subpackage, say `cobra/tmpl`, holds the engine and registers it when it is
-  imported. It cannot import `cobra` (the drop-in copy must import it), so both
-  meet in an internal hook package, as `pflag/internal/goflaghook` does.
-- `AddTemplateFuncs` takes `map[string]any`.
-- `dropin/cobra` imports `cobra/tmpl`, so it keeps strict parity. `shimgen`
-  must carry the two new packages: it refuses an import it does not carry.
+- The `IP`, `IPMask`, `IPNet`, `IPSlice` and `IPNetSlice` definers and getters,
+  and `ParseIPv4Mask`, move there. Methods become functions taking
+  `*pflag.FlagSet` first: `netflag.IPVar(cmd.Flags(), &addr, ...)`.
+- No private state is needed for flags: `VarP` and `Lookup` are exported, and
+  `Value.Type`/`String` cover what `getFlagType` does. The type-mismatch error
+  text must be copied. `*NotExistError` has private fields, so for a missing
+  flag the getter returns the error of an existing getter (`f.GetString(name)`).
+- The slice flags need the generic `sliceValue`, `readAsCSV`, `appendCSV` and
+  `quoteRemover`, all private. Move them to a `pflag/internal` package that both
+  `pflag` and `netflag` import (and `shimgen` carries), rather than copy them.
+- `defaultIsZeroValue` (`pflag/usage.go`) type-switches on the three scalar net
+  values. That case goes; the `default` branch already answers "zero" for
+  `<nil>`, and these types never print `false`, `0` or an empty string. Only a
+  hand-edited `Flag.DefValue` would read differently. No hook is needed.
 
-What breaks for a program that imports `hamadryad/cobra` (read from the code,
-not built):
+### text/template: two shapes
 
-| when | what |
-|---|---|
-| compile | only a use of `AddTemplateFuncs` as a value of type `func(template.FuncMap)`. A call with a `template.FuncMap` still compiles |
-| run | any non-empty `SetUsageTemplate`, `SetHelpTemplate` or `SetVersionTemplate` without `cobra/tmpl`. This includes editing the default, `SetUsageTemplate(strings.Replace(c.UsageTemplate(), ...))`, and a call made by a third-party library |
+| | (a) core keeps the setters, engine in `cobra/tmpl` | (b) setters leave core |
+|---|---|---|
+| `Set{Usage,Help,Version}Template`, `AddTemplateFunc(s)` | stay in core | functions in `cobra/tmpl`: `tmpl.SetHelpTemplate(cmd, s)` |
+| missing import | panic when the help is printed | compile error |
+| `AddTemplateFuncs` signature | `map[string]any` | unchanged (`template.FuncMap`) |
+| `gen` adding the import | partial | not needed |
 
-The run-time failure must be a panic that names the missing import, never the
-raw template text. It has to happen when the template is **executed**, not in
-`Set*Template`: a library may call the setter from its own `init`, before the
-engine has registered. The price is that the build succeeds and the program
-fails only when that help, usage or version is printed; a test suite that
-prints none of them does not see it.
+**(b) is the recommendation.** No technical reason against it was found. (a)
+fails only when the affected help, usage or version is printed, so a test suite
+that prints none of them does not see it.
 
-**Could the generator add the import?** Partly. `hamadryad gen` runs
-`RootCmd()` inside a generated test, and code in `cobra` can see which commands
-then carry a custom template. So it could write a file with
-`import _ ".../cobra/tmpl"`. That file must be **untagged** and committed: the
-files `gen` writes today carry the `hamadryad` build tag, which plain
-`go install` does not set. It would miss a template set after `RootCmd()`
-returns (in `main`, a `PreRun` or `Run`), and does nothing for a program that
-never runs `gen`.
+How (b) reaches the private fields: `cobra/internal/tmplhook` holds one
+function variable that stores a template text and its executor on a command.
+`cobra` assigns it (a top-level function, no allocation, as `goflaghook`);
+`cobra/tmpl` calls it. The hook package imports only `io`, and `cobra` never
+imports `cobra/tmpl`, so the variable does not keep the engine linked
+(inference from the linker rules; to confirm by size on the implementation).
+The `*Template()` getters and the default template texts stay in core.
+`templateFuncs` moves to `cobra/tmpl`, with the helpers it names (`trim`,
+`rpad` and the rest, private to `cobra`): copied or hooked. `cobra.Gt` and
+`cobra.Eq` stay exported in core and are dropped by dead-code elimination when
+nothing calls them.
 
-**`net` cannot be split this way.** The IP flag API includes methods of
-`*pflag.FlagSet` (`IPVar`, `GetIP`, `IPNetSlice` and the rest), and Go does not
-let another package declare them. Moving them means replacing methods with
-functions, which breaks source compatibility. So with a split alone `net` stays
-linked, and the saving is that of `notemplate`: 125,326 bytes (inference), with
-no resolved wall-time gain beyond about 4 us on one path.
+### What the implementation must handle
+
+- **`shimgen` does not generalise yet.** `bridgeSource` and `generate` read one
+  file, `pflag/goflag`, require a first parameter named `f`, and write the
+  result only into `pflag-bridge`. Here two more folded packages go into
+  `dropin/pflag`, `dropin/pflag-bridge` and `dropin/cobra`; the receiver is
+  `*FlagSet` or `*Command`; `ParseIPv4Mask`, `AddTemplateFunc(s)` and the
+  helpers stay plain functions; the new `internal` packages must be carried.
+- **`pflag.CommandLine`.** `commandline_gen.go` imports `net` for the
+  package-level `IP*` functions. The generator must skip them in core (core
+  users write `netflag.IPVar(pflag.CommandLine, ...)`), and the drop-ins must
+  still get `pflag.IPVar` and the rest, from a file `shimgen` adds.
+- **The start-up equality test.** A drop-in keeps linking `net` and
+  `text/template`, so its start-up stays as today, but the import path gets
+  faster and `TestDropInStartupAllocsEqualImportPath` (`oracle/dropin_test.go`)
+  will fail. It should compare the drop-in with an import-path program that
+  also imports `netflag` and `cobra/tmpl`.
+- `hamadryad gen` and the prebuilt plans name no net value type and no template
+  (by grep), so no change is expected there.
+
+### Who uses what would move
+
+`tools/clistart/cmd/apiuse`, extended to count the hamadryad import paths, on
+the default branch of the 16 repositories whose root `go.mod` requires
+hamadryad (`gorequires --module`, 2026-12-26): 16 read, 22 modules, 0 unread.
+**No use of any symbol that would move**: no `Set*Template`, no
+`AddTemplateFunc(s)`, no net flag function or method. A text search of the same
+clones, which also sees files the build constraints exclude, agrees.
+
+Scanned: `claimward/claimward-vpn-app-osx`, `claimward/claimward-vpn-server`,
+`cloud-pool-managers/garm-provider-tart`, `go-authn/bridge`,
+`go-binfmt/elfpatch`, `go-binfmt/fwimg`, `go-blas/ozakimetal`,
+`go-fleettools/fleettools`, `go-fleettools/offload`, `go-macos/apppkg`,
+`go-macos/metallib`, `go-macos/notch`, `go-macos/notchd`,
+`go-macos/tartrunner`, `go-widgets/notchterm`, `go-zpkg/seed`.
+
+Not seen, so not counted as zero: repositories with no readable root `go.mod`
+(1,145 of 2,363 answered 404: none there, or private), so also any that require
+hamadryad only from a nested module; repositories newer than the inventory of
+2026-12-23; other branches; and users outside the organisations of the
+inventory.
 
 ## Timing
 
@@ -215,17 +268,19 @@ An earlier run on a shared EPYC 7702 VM (load 5.1 to 5.8) had an A/A floor of
 
 ## Recommendation
 
-1. **Do not split the package.** It reaches `go install`, but removes only
-   `text/template`, whose gain alone is at most about 4 us, and turns a working
-   custom template into a panic unless the program adds an import.
-2. The gain that is resolved, 20.8 to 36.1 us, needs template **and** `net`
-   gone. The only source-compatible route found is **the two build tags,
-   shipped together**: no change for programs that do not set them. Programs
-   that do lose the IP flags, and custom templates, which the tagged build must
-   refuse loudly. Whether 2.5 to 3.6 % of a start is worth two build variants
-   to test is a product choice.
-3. A program installed with plain `go install` keeps today's size and speed:
-   for it, no compatible route to this gain was found.
+1. **Move the net flags to `pflag/netflag` and the template setters to
+   `cobra/tmpl`, shape (b)**, with strict parity kept in the drop-in modules.
+   It is the std `flag` trade again, it reaches plain `go install`, a program
+   that needs a moved symbol fails at compile time, and no scanned program does.
+   It breaks source compatibility at the core import path, so it needs a MINOR
+   release that says so.
+2. The expected gain is that of `all three`, 20.8 to 36.1 us and 283,000 loaded
+   bytes. It was measured on rewritten copies, not on this split, and must be
+   confirmed on the real implementation. Both moves are needed: template alone
+   gives at most about 4 us, `net` alone is never resolved.
+3. Build tags are not needed with this route. They remain the only route found
+   that keeps the core import path source-compatible, and they do not reach
+   `go install`.
 4. Leave `encoding/csv` alone.
 5. `time` (42 KB of symbols) is held by `context.Context` in the cobra API. No
    compatible route was found.
@@ -235,6 +290,6 @@ An earlier run on a shared EPYC 7702 VM (load 5.1 to 5.8) had an A/A floor of
 - Wall time of template and net without `csv`. `all three` was timed; `csv` is
   16 bytes of it.
 - Attribution of the unsymbolled 426 KB to packages.
-- A package split: not implemented, so neither its size nor its breakage is
-  tested.
+- The function subpackages: not implemented, so neither their size, their
+  timing nor the drop-in parity is tested.
 - Any architecture other than linux/amd64.
