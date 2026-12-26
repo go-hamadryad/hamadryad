@@ -53,11 +53,13 @@ func buildAll(repo, out string, w io.Writer) error {
 		if err != nil {
 			return err
 		}
+		s, err := linkgraph.ReadSizes(bin)
+		if err != nil {
+			return fmt.Errorf("sizes of %s: %w", name, err)
+		}
 		loaded := uint64(0)
-		if s, err := linkgraph.ReadSizes(bin); err == nil {
-			for _, n := range s.Sections {
-				loaded += n
-			}
+		for _, n := range s.Sections {
+			loaded += n
 		}
 		fmt.Fprintf(w, "%-18s file %9d  loaded %9d\n", name, len(content), loaded)
 		return nil

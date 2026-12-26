@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-hamadryad/hamadryad/tools/ceiling/internal/linkgraph"
@@ -74,9 +75,31 @@ func TestSizeOfItself(t *testing.T) {
 	}
 }
 
-// stubBuild replaces goBuild: it writes a file that is not an ELF binary for
-// every target but fail, for which it reports an error, and nothing for skip.
+// elfBinary is a linux/amd64 binary, built once: what the stub writes.
+var elfBinary = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "linkgraph")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	bin := filepath.Join(dir, "bin")
+	if err := realBuild(".", ".", bin, io.Discard); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(bin)
+})
+
+// realBuild is goBuild before any test replaces it.
+var realBuild = goBuild
+
+// stubBuild replaces goBuild: it writes an ELF binary for every target but
+// fail, for which it reports an error, and nothing for skip.
 func stubBuild(t *testing.T, fail, skip string) {
+	t.Helper()
+	elf, err := elfBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := goBuild
 	t.Cleanup(func() { goBuild = old })
 	goBuild = func(_, _, out string, _ io.Writer) error {
@@ -86,7 +109,7 @@ func stubBuild(t *testing.T, fail, skip string) {
 		case skip:
 			return nil
 		}
-		return os.WriteFile(out, []byte("bin"), 0o755)
+		return os.WriteFile(out, elf, 0o755)
 	}
 }
 
@@ -127,8 +150,22 @@ func TestBuild(t *testing.T) {
 			t.Errorf("%s not built:\n%s", name, got)
 		}
 	}
-	if !strings.Contains(got, "file         3  loaded         0\n") {
-		t.Errorf("sizes of a file that is not an ELF binary:\n%s", got)
+	if strings.Contains(got, "loaded         0\n") {
+		t.Errorf("a binary with nothing loaded:\n%s", got)
+	}
+}
+
+// TestBuildUnreadableBinary: a binary whose sizes cannot be read is an error,
+// never a size of zero.
+func TestBuildUnreadableBinary(t *testing.T) {
+	old := goBuild
+	defer func() { goBuild = old }()
+	goBuild = func(_, _, out string, _ io.Writer) error {
+		return os.WriteFile(out, []byte("bin"), 0o755)
+	}
+	got, err := execute("variants", "build", "--repo", fakeRepo(t), "--out", t.TempDir())
+	if err == nil || !strings.HasPrefix(err.Error(), "sizes of bare: ") || got != "" {
+		t.Errorf("not an ELF binary: %v\n%s", err, got)
 	}
 }
 

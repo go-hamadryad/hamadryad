@@ -32,7 +32,16 @@ func Variants() []Variant {
 		{Name: "nonet", Edits: []func(string) error{dropNet}},
 		{Name: "nocsv", Edits: []func(string) error{dropCSV}},
 		{Name: "all3", Edits: []func(string) error{dropTemplate, dropNet, dropCSV}},
+		{Name: "tmplnet", Edits: []func(string) error{dropTemplate, dropNet}},
+		{Name: "importonly", Edits: []func(string) error{dropTemplate, importTemplate}},
 	}
+}
+
+// importTemplate makes cobra import text/template and use nothing of it: after
+// dropTemplate, the control that tells what the import alone costs.
+func importTemplate(root string) error {
+	return replace(filepath.Join(root, "cobra/cobra.go"),
+		"\npackage cobra\n", "\npackage cobra\n\nimport _ \"text/template\"\n")
 }
 
 // Generate writes the tree of v under dir: the published packages of the
