@@ -182,7 +182,8 @@ func TestBuildStops(t *testing.T) {
 		}
 	}
 	stubBuild(t, "", "bare")
-	if got, err := execute("variants", "build", "--repo", repoRoot, "--out", t.TempDir()); !errors.Is(err, fs.ErrNotExist) || got != "" {
+	// The missing file is what is reported, not a failure to read its sizes.
+	if got, err := execute("variants", "build", "--repo", repoRoot, "--out", t.TempDir()); !errors.Is(err, fs.ErrNotExist) || strings.HasPrefix(err.Error(), "sizes of ") || got != "" {
 		t.Errorf("no binary written: %v\n%s", err, got)
 	}
 	stubBuild(t, "", "")
