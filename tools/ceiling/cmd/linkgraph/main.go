@@ -32,6 +32,9 @@ var goBuild = func(dir, pkg, out string, dump io.Writer) error {
 	return c.Run()
 }
 
+// variants lists the variants of ham to build. A test replaces it.
+var variants = linkgraph.Variants
+
 // buildAll writes <out>/<pilot>-<name> and its .dumpdep for up, min, bare and
 // every variant of ham.
 func buildAll(repo, out string, w io.Writer) error {
@@ -46,7 +49,7 @@ func buildAll(repo, out string, w io.Writer) error {
 		if err := goBuild(dir, pkg, bin, f); err != nil {
 			return fmt.Errorf("build %s: %w (see %s)", name, err, f.Name())
 		}
-		st, err := os.Stat(bin)
+		content, err := os.ReadFile(bin)
 		if err != nil {
 			return err
 		}
@@ -56,28 +59,27 @@ func buildAll(repo, out string, w io.Writer) error {
 				loaded += n
 			}
 		}
-		fmt.Fprintf(w, "%-18s file %9d  loaded %9d\n", name, st.Size(), loaded)
+		fmt.Fprintf(w, "%-18s file %9d  loaded %9d\n", name, len(content), loaded)
 		return nil
 	}
-	if err := one(ceiling, "./bare", "bare"); err != nil {
-		return err
-	}
+	targets := [][3]string{{ceiling, "./bare", "bare"}}
 	for _, p := range []string{"fwimg", "stamp"} {
 		for _, v := range []string{"up", "min"} {
-			if err := one(ceiling, "./"+p+"/"+v, p+"-"+v); err != nil {
-				return err
-			}
+			targets = append(targets, [3]string{ceiling, "./" + p + "/" + v, p + "-" + v})
 		}
 	}
-	for _, v := range linkgraph.Variants() {
+	for _, v := range variants() {
 		dir, err := linkgraph.Generate(repo, filepath.Join(out, "src", v.Name), v)
 		if err != nil {
 			return err
 		}
 		for _, p := range []string{"fwimg", "stamp"} {
-			if err := one(dir, "./"+p+"/ham", p+"-"+v.Name); err != nil {
-				return err
-			}
+			targets = append(targets, [3]string{dir, "./" + p + "/ham", p + "-" + v.Name})
+		}
+	}
+	for _, t := range targets {
+		if err := one(t[0], t[1], t[2]); err != nil {
+			return err
 		}
 	}
 	return nil
