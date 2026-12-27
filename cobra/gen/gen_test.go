@@ -348,7 +348,7 @@ func TestTablesConstraint(t *testing.T) {
 		{"default route both ways", HamadryadPath, HamadryadPath, nil, HamadryadPath, optOut, ""},
 		{"switches cobra by tag", CobraPath, HamadryadPath, nil, HamadryadPath, optIn, "builds against " + CobraPath},
 		{"tagless unresolvable", "fmt", HamadryadPath, nil, HamadryadPath, optIn, "cannot be resolved"},
-		{"go list fails tagless", "", HamadryadPath, errors.New("boom"), HamadryadPath, optIn, "boom"},
+		{"go list fails tagless", "", HamadryadPath, errors.New("boom"), HamadryadPath, optIn, "cannot be resolved"},
 		{"drop-in route", HamadryadPath, CobraPath, nil, CobraPath, optIn, ""},
 	} {
 		byTag(tc.bare, tc.tag, tc.err)

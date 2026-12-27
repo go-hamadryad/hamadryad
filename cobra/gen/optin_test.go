@@ -8,34 +8,29 @@ import (
 	"github.com/go-hamadryad/hamadryad/cobra"
 )
 
-// The reason comes from the go command: several lines, the machine's paths. It
-// must stay one comment line, never code, and name no directory of this machine.
+// The recorded reason is one comment line of the header and is read back.
 func TestRecordReasonIsOneCommentLine(t *testing.T) {
 	src, err := Source(&cobra.Prebuilt{Format: 1}, "main", HamadryadPath, optIn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := recordReason(src, "go list failed:\n/home/u/mod/a.go:1: bad\r\nfunc init() {}\xff", "/home/u/mod")
-	const want = "// Opt-in (-tags hamadryad) because go list failed: ./a.go:1: bad func init() {}?\n"
-	if !strings.Contains(string(got), "DO NOT EDIT.\n//\n"+want+"\n//go:build hamadryad\n") {
+	const reason = "the route without tags cannot be resolved"
+	got := recordReason(src, reason)
+	if !strings.Contains(string(got), "DO NOT EDIT.\n//\n"+reasonPrefix+reason+"\n\n//go:build hamadryad\n") {
 		t.Fatalf("header:\n%s", got)
 	}
 	if _, err := format.Source(got); err != nil {
 		t.Fatalf("not Go: %v\n%s", err, got)
 	}
-	if opted, why := OptInNotice(got); !opted || why != "go list failed: ./a.go:1: bad func init() {}?" {
+	if opted, why := OptInNotice(got); !opted || why != reason {
 		t.Fatalf("read back %v %q", opted, why)
 	}
 }
 
 func TestRecordReasonWithoutOne(t *testing.T) {
 	const src = "// h\n\n//go:build !hamadryad_notables\n\npackage main\n"
-	if got := recordReason([]byte(src), "", "/m"); string(got) != src {
+	if got := recordReason([]byte(src), ""); string(got) != src {
 		t.Fatalf("changed: %q", got)
-	}
-	// No module root: the reason is kept as it is.
-	if got := recordReason([]byte(src), "a b", ""); !strings.Contains(string(got), reasonPrefix+"a b\n") {
-		t.Fatalf("got %q", got)
 	}
 }
 

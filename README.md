@@ -437,7 +437,7 @@ package can start beside such an orphan; it never makes a `gen` on a subpackage 
   `-tags hamadryad_notables` switches them off. `gen` emits that only when the CLI
   resolves to hamadryad's cobra both tagless and under `-tags hamadryad`; otherwise
   (a subpackage `RootCmd` that switches cobra by tag) it keeps `//go:build hamadryad`,
-  records why in the file's header, and prints on its own stderr, `-v` or not:
+  records why in the file's header, and prints on its own stderr:
   `hamadryad gen: warning: your CLI will NOT use the tables unless it is built with
   -tags hamadryad: zz_hamadryad_prebuilt.go stays opt-in because <reason>`. On the drop-in route (the CLI imports `github.com/spf13/cobra`,
   replaced by the drop-in module) the tables file stays `//go:build hamadryad`, because
