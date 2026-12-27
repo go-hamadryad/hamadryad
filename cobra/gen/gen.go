@@ -186,12 +186,14 @@ const reasonPrefix = "// Opt-in (-tags hamadryad) because "
 
 // recordReason adds why, as one comment line, to the header of the tables file
 // src. The header is how the reason reaches the hamadryad gen command: it runs
-// Check inside go test, which shows nothing a passing test printed. The file is
-// committed, so why is one of TablesConstraint's fixed texts, never an error's.
+// Check inside go test, which shows nothing a passing test printed. A
+// parenthesis in why quotes the go command, which names directories of the
+// machine, and the file is committed: only what precedes it is recorded.
 func recordReason(src []byte, why string) []byte {
 	if why == "" {
 		return src
 	}
+	why, _, _ = strings.Cut(why, " (")
 	return bytes.Replace(src, []byte("\n\n"), []byte("\n//\n"+reasonPrefix+why+"\n\n"), 1)
 }
 
@@ -219,15 +221,13 @@ func OptInNotice(src []byte) (opted bool, why string) {
 // compiles tagless, so the route must resolve to HamadryadPath both tagless and
 // under -tags hamadryad; otherwise (and on the drop-in route, where upstream
 // cobra has no RegisterPrebuilt) the file stays opt-in behind -tags hamadryad.
-// The reason goes into a committed file: it names no directory, so it leaves out
-// what the go command said, which names GOROOT, the module cache or the home.
 func TablesConstraint(dir, cobraPath string) (constraint, why string) {
 	if cobraPath != HamadryadPath {
 		return optIn, ""
 	}
 	bare, err := cobraPathTags(dir, "")
 	if err != nil {
-		return optIn, "the route without tags cannot be resolved"
+		return optIn, "the route without tags cannot be resolved (" + err.Error() + ")"
 	}
 	if bare != HamadryadPath {
 		return optIn, "the CLI builds against " + bare + " without -tags hamadryad"

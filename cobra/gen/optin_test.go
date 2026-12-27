@@ -15,7 +15,8 @@ func TestRecordReasonIsOneCommentLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	const reason = "the route without tags cannot be resolved"
-	got := recordReason(src, reason)
+	// The parenthesis quotes the go command: several lines and a machine path.
+	got := recordReason(src, reason+" (go list failed:\n/home/u/mod/a.go:1: bad)")
 	if !strings.Contains(string(got), "DO NOT EDIT.\n//\n"+reasonPrefix+reason+"\n\n//go:build hamadryad\n") {
 		t.Fatalf("header:\n%s", got)
 	}
