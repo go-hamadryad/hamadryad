@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.18.0](https://img.shields.io/badge/status-v0.18.0-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.19.0](https://img.shields.io/badge/status-v0.19.0-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -21,8 +21,8 @@ against upstream so that nothing else changes.
 > stdout, stderr, error, command run and hook order compared). **v0.3.0 adds
 > `hamadryad gen`, which pre-builds the help and usage text only** (see below); the
 > command tree is still built at run time, and the compile-time tree is a later slice.
-> **The latest release is v0.18.0** (see "v0.8.0 to v0.18.0" below, and the upgrade
-> note under "Flag plans": rerun `hamadryad gen`); no wall-time
+> **The latest release is v0.19.0** (see "v0.8.0 to v0.19.0" below, and the upgrade
+> notes there and under "Flag plans": rerun `hamadryad gen`); no wall-time
 > speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
 > are allocation counts, which are exact; the timings it quotes come from one-core
 > GitHub-hosted CI runs (the hamadryad runs each with their own A/A floor; the fwimg
@@ -115,7 +115,7 @@ replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag
 Design, versioning and what to do when `replace` is not possible (a versioned
 `go install pkg@version`): [design/drop-in-modules.md](design/drop-in-modules.md).
 
-## v0.8.0 to v0.18.0
+## v0.8.0 to v0.19.0
 
 Release notes: <https://github.com/go-hamadryad/hamadryad/releases>. Each line
 summarises that release's "What's Changed" entries; details of `gen` are in the section
@@ -155,6 +155,12 @@ below.
 - **v0.18.0** ([#56](https://github.com/go-hamadryad/hamadryad/pull/56)): flag plans,
   slices S1/S2 of `design/compile-time-tree.md` (next section). **A MINOR, breaking
   release: rerun `hamadryad gen` or your generated test fails.**
+- **v0.19.0** ([#62](https://github.com/go-hamadryad/hamadryad/pull/62)): when the tables
+  of a default-route CLI stay opt-in, `hamadryad gen` warns on stderr and the generated
+  file's header records why, without any path of your machine; a test now builds a
+  default-route CLI without tags. **Upgrading: rerun `hamadryad gen`.** The generated test
+  (`-tags hamadryad`) hashes `go.mod` and `go.sum`, so the version change alone makes it
+  fail until you do.
 
 ## Flag plans (v0.18.0)
 
