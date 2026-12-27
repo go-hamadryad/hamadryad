@@ -182,6 +182,42 @@ const optIn = "hamadryad"
 // optOut is the build constraint of an on-by-default tables file.
 const optOut = "!hamadryad_notables"
 
+// reasonPrefix starts the header comment line of a tables file that records why
+// the file of a default-route CLI is opt-in; OptInNotice reads it back.
+const reasonPrefix = "// Opt-in (-tags hamadryad) because "
+
+// recordReason adds why, as one comment line, to the header of the tables file
+// src. The header is how the reason reaches the hamadryad gen command: it runs
+// Check inside go test, which shows nothing a passing test printed. why may
+// quote the go command, so it is flattened to one line, and root (the module's
+// directory) is written "." to keep the machine's paths out of a committed file.
+func recordReason(src []byte, why, root string) []byte {
+	if why == "" {
+		return src
+	}
+	if root != "" {
+		why = strings.ReplaceAll(why, root, ".")
+	}
+	line := reasonPrefix + strings.Join(strings.Fields(strings.ToValidUTF8(why, "?")), " ")
+	return bytes.Replace(src, []byte("\n\n"), []byte("\n//\n"+line+"\n\n"), 1)
+}
+
+// OptInNotice reads the header of the tables file src: whether the file is built
+// only under -tags hamadryad, and the reason it records for that ("" when it
+// records none).
+func OptInNotice(src []byte) (opted bool, why string) {
+	header, _, _ := strings.Cut(string(src), "\npackage ")
+	for _, line := range strings.Split(header, "\n") {
+		if line == "//go:build "+optIn {
+			opted = true
+		}
+		if r, ok := strings.CutPrefix(line, reasonPrefix); ok {
+			why = r
+		}
+	}
+	return opted, why
+}
+
 // TablesConstraint is the //go:build expression of the tables file of the CLI
 // in dir, whose cobra comes from cobraPath, and, when it falls back to opt-in,
 // the reason. On the default route (HamadryadPath) the tables are ON unless
@@ -308,6 +344,8 @@ func Check(t TB, dir string, newRoot func() *cobra.Command) {
 		if err != nil {
 			t.Fatalf("render: %v", err)
 		}
+		root, _ := moduleRoot(dir) // InputHash already found it
+		src = recordReason(src, why, root)
 		if err := os.WriteFile(filepath.Join(dir, TablesFile), src, 0o644); err != nil {
 			t.Fatalf("write: %v", err)
 		}

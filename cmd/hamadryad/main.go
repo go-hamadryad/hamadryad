@@ -280,7 +280,30 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	if cerr := ctx.Err(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("interrupted: %w", cerr))
 	}
+	if err == nil && path == gen.HamadryadPath {
+		err = announceOptIn(errOut, tables)
+	}
 	return err
+}
+
+// announceOptIn tells the user of a default-route CLI, whose tables are on by
+// default, that these ones are not. It reads the header the update wrote: the
+// update's own output is not shown when its test passes.
+func announceOptIn(w io.Writer, tables string) error {
+	now, err := take(tables)
+	if err != nil {
+		return err
+	}
+	opted, why := gen.OptInNotice(now.data)
+	if !opted {
+		return nil
+	}
+	cause := ", for a reason the hamadryad version in its go.mod does not record"
+	if why != "" {
+		cause = " because " + why
+	}
+	fmt.Fprintf(w, "hamadryad gen: warning: your CLI will NOT use the tables unless it is built with -tags hamadryad: %s stays opt-in%s\n", gen.TablesFile, cause)
+	return nil
 }
 
 // lockSuffix ends the lock file's name (formerly it sat next to the tables). It is deliberately not
