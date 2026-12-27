@@ -5,8 +5,12 @@
 // gen pre-renders the help and usage of the CLI whose main package is in DIR
 // (default .) from its own RootCmd(), and writes them as immutable tables to
 // zz_hamadryad_prebuilt.go next to a generated test that asserts the tables
-// equal what RootCmd() renders at run time. The files carry the build tag
-// hamadryad, so a build without it, or against upstream cobra, is unchanged.
+// equal what RootCmd() renders at run time. The test is built only under the
+// tag hamadryad. So is the tables file on the drop-in route, which leaves a
+// build against upstream cobra unchanged. On the default route the tables are
+// in a plain build, unless it has the tag hamadryad_notables; when the CLI does
+// not resolve to hamadryad's cobra both with and without the tag hamadryad,
+// they stay under that tag and gen warns on stderr.
 // The CLI's package must import exactly one of github.com/go-hamadryad/hamadryad/cobra
 // (the default route) or github.com/spf13/cobra (the drop-in route, go.mod
 // replace); gen generates for that one and refuses both or neither.
@@ -280,7 +284,30 @@ func generate(dir string, out, errOut *os.File) (err error) {
 	if cerr := ctx.Err(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("interrupted: %w", cerr))
 	}
+	if err == nil && path == gen.HamadryadPath {
+		err = announceOptIn(errOut, tables)
+	}
 	return err
+}
+
+// announceOptIn tells the user of a default-route CLI, whose tables are on by
+// default, that these ones are not. It reads the header the update wrote: the
+// update's own output is not shown when its test passes.
+func announceOptIn(w io.Writer, tables string) error {
+	now, err := take(tables)
+	if err != nil {
+		return err
+	}
+	opted, why := gen.OptInNotice(now.data)
+	if !opted {
+		return nil
+	}
+	cause := ", for a reason the hamadryad version in its go.mod does not record"
+	if why != "" {
+		cause = " because " + why
+	}
+	fmt.Fprintf(w, "hamadryad gen: warning: your CLI will NOT use the tables unless it is built with -tags hamadryad: %s stays opt-in%s\n", gen.TablesFile, cause)
+	return nil
 }
 
 // lockSuffix ends the lock file's name (formerly it sat next to the tables). It is deliberately not
