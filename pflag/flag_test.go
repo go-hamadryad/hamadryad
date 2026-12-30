@@ -169,6 +169,77 @@ func TestSetNormalizeFuncRenames(t *testing.T) {
 	}
 }
 
+// TestFlagRenamedByAnotherSet: sets share flags, so one that normalizes names
+// renames them for all; each set must go on finding them by its own name.
+func TestFlagRenamedByAnotherSet(t *testing.T) {
+	for _, n := range []int{4, 20, indexThreshold, indexThreshold + 1} {
+		a, b := quiet(), quiet()
+		for i := range n {
+			a.String(fmt.Sprintf("a_%02d", i), "", "")
+		}
+		b.SetNormalizeFunc(dashes)
+		b.AddFlagSet(a)
+		if f := a.Lookup("a_01"); f == nil || f.Name != "a-01" || f != b.Lookup("a_01") {
+			t.Fatalf("%d flags: Lookup(a_01) = %v", n, f)
+		}
+		if a.Lookup("a-01") != nil {
+			t.Errorf("%d flags: the set answers to another set's name", n)
+		}
+		if err := a.Parse([]string{"--a_02=x"}); err != nil || !a.Changed("a_02") {
+			t.Errorf("%d flags: Parse = %v, changed %v", n, err, a.Changed("a_02"))
+		}
+		if panics(func() { a.String("a_03", "", "") }) == nil {
+			t.Errorf("%d flags: a_03 defined twice", n)
+		}
+		if p := panics(func() { a.String("a-03", "", "") }); p != nil {
+			t.Errorf("%d flags: a-03 refused: %v", n, p)
+		}
+	}
+}
+
+// TestSetNormalizeFuncCollision: the renamed flag takes the name, whichever
+// was defined first; the other leaves the sorted visit and the availability.
+func TestSetNormalizeFuncCollision(t *testing.T) {
+	for _, order := range [][2]string{{"a_b", "a-b"}, {"a-b", "a_b"}} {
+		fs := quiet()
+		fs.String(order[0], "", "")
+		fs.String(order[1], "", "")
+		renamed, loser := fs.Lookup("a_b"), fs.Lookup("a-b")
+		_ = fs.Set("a_b", "1")
+		renamed.Hidden = true
+		fs.SetNormalizeFunc(dashes)
+		if fs.Lookup("a-b") != renamed {
+			t.Errorf("%v: the renamed flag did not take the name", order)
+		}
+		if g := names(fs, fs.VisitAll); g != "a-b" {
+			t.Errorf("%v: sorted VisitAll = %s", order, g)
+		}
+		if fs.HasAvailableFlags() {
+			t.Errorf("%v: a flag no lookup reaches is available", order)
+		}
+		fs.SetNormalizeFunc(func(_ *FlagSet, name string) NormalizedName {
+			return NormalizedName(strings.ReplaceAll(name, "-", "."))
+		})
+		if fs.Lookup("a.b") != renamed || loser.Name != "a-b" {
+			t.Errorf("%v: after a second rename a.b = %v, loser %s", order, fs.Lookup("a.b"), loser.Name)
+		}
+	}
+}
+
+// TestSetNormalizeFuncKeepsScan: a function that renames nothing builds no map.
+func TestSetNormalizeFuncKeepsScan(t *testing.T) {
+	fs := quiet()
+	fs.String("a-b", "", "")
+	fs.SetNormalizeFunc(dashes)
+	if fs.index != nil {
+		t.Errorf("an index though no flag was renamed")
+	}
+}
+
+func dashes(_ *FlagSet, name string) NormalizedName {
+	return NormalizedName(strings.ReplaceAll(name, "_", "-"))
+}
+
 func TestGetNormalizeFuncDefault(t *testing.T) {
 	fs := quiet()
 	if got := fs.GetNormalizeFunc()(fs, "A_b"); got != "A_b" {

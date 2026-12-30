@@ -2,10 +2,7 @@
 
 package pflag
 
-import (
-	"slices"
-	"sync"
-)
+import "sync"
 
 // Flag plans (hamadryad gen, compile-time tree slice S1).
 //
@@ -104,11 +101,15 @@ func (f *FlagSet) usePlan(first NormalizedName) {
 	f.planTried = true
 	p, ok := lookupPlan(f.name, string(first))
 	// p.Cap < 1 is NOT redundant with need > 0 below: Cap - len wraps for
-	// Cap = math.MinInt once the set holds a merged flag, and slices.Grow panics.
+	// Cap = math.MinInt once the set holds a merged flag, and make panics.
 	if !ok || p.Cap < 1 || p.Cap > maxPlanCap {
 		return
 	}
 	if need := p.Cap - len(f.formal); need > 0 {
-		f.formal = slices.Grow(f.formal, need)
+		// One make, not slices.Grow: Grow appends a temporary slice, which the
+		// race detector's build really allocates once it outgrows the stack.
+		formal := make([]entry, len(f.formal), len(f.formal)+need)
+		copy(formal, f.formal)
+		f.formal = formal
 	}
 }
