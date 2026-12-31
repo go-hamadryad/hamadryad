@@ -20,7 +20,7 @@ import (
 	"io"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -104,13 +104,13 @@ type FlagSet struct {
 	name          string
 	parsed        bool
 	planTried     bool             // usePlan has run
-	formal        []*Flag          // definition order
-	index         map[string]*Flag // by name; nil until a Lookup needs it
-	sortedFormal  []*Flag
-	actual        []*Flag // set order, each flag once
-	sortedActual  []*Flag
-	args          []string // arguments after flags
-	argsLenAtDash int      // len(args) when a '--' was located when parsing, or -1 if no --
+	formal        []entry          // definition order
+	index         map[string]*Flag // by registered name; while nil, the names of formal are distinct
+	sortedFormal  []*entry         // nil when stale
+	actual        []entry          // set order, each flag once
+	sortedActual  []*entry         // nil when stale
+	args          []string         // arguments after flags
+	argsLenAtDash int              // len(args) when a '--' was located when parsing, or -1 if no --
 	errorHandling ErrorHandling
 	output        io.Writer // nil means stderr; use Output() accessor
 	interspersed  bool      // allow interspersed option/non-option args
@@ -118,6 +118,15 @@ type FlagSet struct {
 	normalizeNameFunc func(f *FlagSet, name string) NormalizedName
 
 	addedGoFlagSets []interface{ Parse([]string) error } // Parse parses each with no arguments
+}
+
+// An entry is a flag under the name one set registered it with: Name hides
+// Flag.Name. The two are kept apart because sets share flags (AddFlagSet): a
+// set that normalizes names renames the flag, and the others still know it by
+// theirs.
+type entry struct {
+	Name string
+	*Flag
 }
 
 // A Flag represents the state of a flag.
@@ -245,12 +254,10 @@ type SliceValue interface {
 	GetSlice() []string
 }
 
-// sortedByName returns a copy of flags ordered by name.
-func sortedByName(flags []*Flag) []*Flag {
-	out := make([]*Flag, len(flags))
-	copy(out, flags)
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
+// sortByName orders entries by registered name. It sorts pointers because every
+// pointer type shares one compiled copy of the sort.
+func sortByName(entries []*entry) {
+	slices.SortFunc(entries, func(a, b *entry) int { return strings.Compare(a.Name, b.Name) })
 }
 
 // NewFlagSet returns a new, empty flag set with the specified name,
@@ -306,9 +313,43 @@ func (f *FlagSet) SetNormalizeFunc(n func(f *FlagSet, name string) NormalizedNam
 	f.normalizeNameFunc = n
 	f.sortedFormal = nil
 	f.sortedActual = nil
-	f.index = nil
-	for _, flag := range f.formal {
-		flag.Name = string(f.normalizeFlagName(flag.Name))
+	for i := range f.formal {
+		e := &f.formal[i]
+		if f.shadowed(*e) {
+			continue
+		}
+		name := string(f.normalizeFlagName(e.Flag.Name))
+		if name == e.Name {
+			continue
+		}
+		// Two flags may end up under one name: the renamed one takes it, and
+		// only the index can say so.
+		f.buildIndex()
+		f.index[e.Name] = nil // reads as absent; delete would link more of the map code
+		f.index[name] = e.Flag
+		for j := range f.actual {
+			if f.actual[j] == *e {
+				f.actual[j].Name = name
+			}
+		}
+		e.Name, e.Flag.Name = name, name
+	}
+}
+
+// shadowed reports whether another flag of the set was renamed to e's name:
+// Lookup and the sorted VisitAll no longer reach e.
+func (f *FlagSet) shadowed(e entry) bool {
+	return f.index != nil && f.index[e.Name] != e.Flag
+}
+
+// buildIndex makes the map of the flags by registered name, once.
+func (f *FlagSet) buildIndex() {
+	if f.index != nil {
+		return
+	}
+	f.index = make(map[string]*Flag, len(f.formal))
+	for _, e := range f.formal {
+		f.index[e.Name] = e.Flag
 	}
 }
 
@@ -332,22 +373,36 @@ func (f *FlagSet) normalizeFlagName(name string) NormalizedName {
 // in primordial order if f.SortFlags is false, calling fn for each.
 // It visits all flags, even those not set.
 func (f *FlagSet) VisitAll(fn func(*Flag)) {
-	visitOrdered(f.SortFlags, f.formal, &f.sortedFormal, fn)
+	if !f.SortFlags {
+		visit(f.formal, fn)
+		return
+	}
+	if f.sortedFormal == nil {
+		f.sortedFormal = make([]*entry, 0, len(f.formal))
+		for i := range f.formal {
+			if e := &f.formal[i]; !f.shadowed(*e) {
+				f.sortedFormal = append(f.sortedFormal, e)
+			}
+		}
+		sortByName(f.sortedFormal)
+		// A flag the set knew by two names may now have one. Entries of one
+		// name that are not shadowed are all the flag the index holds.
+		f.sortedFormal = slices.CompactFunc(f.sortedFormal, func(a, b *entry) bool { return a.Name == b.Name })
+	}
+	visitSorted(f.sortedFormal, fn)
 }
 
-// visitOrdered calls fn for each flag of list, in definition order or, when
-// sorted is set, in name order. *cache holds the name-ordered copy and is
-// rebuilt only when list has grown since; the empty list needs no copy
-// because a cache of the same (zero) length is already current.
-func visitOrdered(sorted bool, list []*Flag, cache *[]*Flag, fn func(*Flag)) {
-	if sorted {
-		if len(*cache) != len(list) {
-			*cache = sortedByName(list)
-		}
-		list = *cache
+// visit calls fn for each flag of list.
+func visit(list []entry, fn func(*Flag)) {
+	for _, e := range list {
+		fn(e.resolveDefault())
 	}
-	for _, flag := range list {
-		fn(flag.resolveDefault())
+}
+
+// visitSorted is visit for a name-ordered list.
+func visitSorted(list []*entry, fn func(*Flag)) {
+	for _, e := range list {
+		fn(e.resolveDefault())
 	}
 }
 
@@ -355,7 +410,18 @@ func visitOrdered(sorted bool, list []*Flag, cache *[]*Flag, fn func(*Flag)) {
 // in primordial order if f.SortFlags is false, calling fn for each.
 // It visits only those flags that have been set.
 func (f *FlagSet) Visit(fn func(*Flag)) {
-	visitOrdered(f.SortFlags, f.actual, &f.sortedActual, fn)
+	if !f.SortFlags {
+		visit(f.actual, fn)
+		return
+	}
+	if f.sortedActual == nil {
+		f.sortedActual = make([]*entry, len(f.actual))
+		for i := range f.actual {
+			f.sortedActual[i] = &f.actual[i]
+		}
+		sortByName(f.sortedActual)
+	}
+	visitSorted(f.sortedActual, fn)
 }
 
 // HasFlags returns a bool to indicate if the FlagSet has any flags defined.
@@ -365,6 +431,9 @@ func (f *FlagSet) HasFlags() bool { return len(f.formal) > 0 }
 // that are not hidden.
 func (f *FlagSet) HasAvailableFlags() bool {
 	for _, flag := range f.formal {
+		if f.shadowed(flag) {
+			continue
+		}
 		if !flag.Hidden {
 			return true
 		}
@@ -379,19 +448,16 @@ func (f *FlagSet) Lookup(name string) *Flag {
 
 // lookup finds a flag by its already normalized name.
 func (f *FlagSet) lookup(name string) *Flag {
-	if len(f.formal) <= indexThreshold {
-		for _, flag := range f.formal {
-			if flag.Name == name {
-				return flag.resolveDefault()
-			}
-		}
-		return nil
-	}
 	if f.index == nil {
-		f.index = make(map[string]*Flag, len(f.formal))
-		for _, flag := range f.formal {
-			f.index[flag.Name] = flag
+		if len(f.formal) <= indexThreshold {
+			for _, flag := range f.formal {
+				if flag.Name == name {
+					return flag.resolveDefault()
+				}
+			}
+			return nil
 		}
+		f.buildIndex()
 	}
 	if flag := f.index[name]; flag != nil {
 		return flag.resolveDefault()
@@ -496,7 +562,8 @@ func (f *FlagSet) MarkHidden(name string) error {
 
 // Set sets the value of the named flag.
 func (f *FlagSet) Set(name, value string) error {
-	flag := f.Lookup(name)
+	normalized := string(f.normalizeFlagName(name))
+	flag := f.lookup(normalized)
 	if flag == nil {
 		return &NotExistError{name: name, kind: kindNoSuchFlag}
 	}
@@ -507,7 +574,7 @@ func (f *FlagSet) Set(name, value string) error {
 	}
 
 	if !flag.Changed {
-		f.markActual(flag)
+		f.markActual(entry{normalized, flag})
 		flag.Changed = true
 	}
 
@@ -517,14 +584,15 @@ func (f *FlagSet) Set(name, value string) error {
 	return nil
 }
 
-// markActual records flag as set, once.
-func (f *FlagSet) markActual(flag *Flag) {
+// markActual records flag as set, once under each name.
+func (f *FlagSet) markActual(flag entry) {
 	for _, a := range f.actual {
 		if a == flag {
 			return
 		}
 	}
 	f.actual = append(f.actual, flag)
+	f.sortedActual = nil
 }
 
 // SetAnnotation allows one to set arbitrary annotations on a flag in the FlagSet.
@@ -652,7 +720,8 @@ func (f *FlagSet) addFlag(flag *Flag, normalizedFlagName NormalizedName) {
 
 // formalAppend stores flag in definition order (and in the index if built).
 func (f *FlagSet) formalAppend(flag *Flag) {
-	f.formal = append(f.formal, flag)
+	f.formal = append(f.formal, entry{flag.Name, flag})
+	f.sortedFormal = nil
 	if f.index != nil {
 		f.index[flag.Name] = flag
 	}

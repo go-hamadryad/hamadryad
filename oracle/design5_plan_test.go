@@ -144,11 +144,11 @@ func TestPlansAllocations(t *testing.T) {
 		without, tablesOnly, plansOnly, wth float64
 	}{
 		{"build(sub)", fw, func() { _ = d5RootOurs(true) }, 105, 105, 92, 92},
-		{"--version(sub)", fw, func() { d5RunOurs(true, "--version") }, 127, 127, 114, 114},
-		{"--help(sub)", fw, func() { d5RunOurs(true, "--help") }, 505, 192, 492, 179},
-		{"info x(sub)", fw, func() { d5RunOurs(true, "info", "x") }, 131, 131, 118, 118},
+		{"--version(sub)", fw, func() { d5RunOurs(true, "--version") }, 125, 125, 112, 112},
+		{"--help(sub)", fw, func() { d5RunOurs(true, "--help") }, 501, 188, 488, 175},
+		{"info x(sub)", fw, func() { d5RunOurs(true, "info", "x") }, 129, 129, 116, 116},
 		{"stamp build", d5StampOurs, func() { _ = d5StampOurs() }, 23, 23, 20, 20},
-		{"stamp --pretool", d5StampOurs, func() { d5StampRunOurs("--pretool") }, 46, 46, 43, 43},
+		{"stamp --pretool", d5StampOurs, func() { d5StampRunOurs("--pretool") }, 44, 44, 41, 41},
 	}
 	for _, r := range rows {
 		p, err := ours.GeneratePrebuilt(r.tree)
