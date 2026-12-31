@@ -165,7 +165,14 @@ below.
   `pflag` fix. When two flag sets share a flag (`AddFlagSet`) and one of them has a
   normalize function that renames it, the other set still finds the flag by the name it
   registered, as upstream does; earlier releases answered to the new name instead. Two flags that
-  a normalize function brings to one name now also behave as upstream's. No API change.
+  a normalize function brings to one name now also behave as upstream's, except that `Visit`
+  and `NFlag` can still differ in rare cases. No API change.
+  **Upgrading: rerun `hamadryad gen`**, for the same reason as v0.19.0.
+- **v0.19.2** ([release](https://github.com/go-hamadryad/hamadryad/releases/tag/v0.19.2)):
+  `cobra` fix. In a command tree that uses a normalize function
+  (`SetGlobalNormalizationFunc`, or `SetNormalizeFunc` on a command's flags), the persistent
+  flags a command inherits could end up under other names than upstream's. Such trees now
+  start by the longer path upstream takes; the others are not affected. No API change.
   **Upgrading: rerun `hamadryad gen`**, for the same reason as v0.19.0.
 
 ## Flag plans (v0.18.0)

@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -1237,6 +1238,38 @@ func (c *Command) groupsDefined() bool {
 	return true
 }
 
+// normalizesFlags reports whether merging the persistent flags of c, or of a
+// command below it, may go through a normalize function.
+func (c *Command) normalizesFlags() bool {
+	if c.globNormFunc != nil {
+		return true
+	}
+	for _, fs := range [...]*flag.FlagSet{c.flags, c.pflags} {
+		if fs != nil && normalizeFuncPC(fs) != normalizeFuncPC(&plainFlagSet) {
+			return true
+		}
+	}
+	for _, sub := range c.commands {
+		if sub.normalizesFlags() {
+			return true
+		}
+	}
+	return false
+}
+
+// plainFlagSet never gets a normalize function.
+var plainFlagSet flag.FlagSet
+
+// normalizeFuncPC identifies the normalize function of fs. pflag answers with a
+// function that changes nothing when none was set, and only its address tells it
+// from a caller's. It is not inlined: the compiler may copy an inlined closure,
+// and the two addresses would differ (which costs the fast path, no more).
+//
+//go:noinline
+func normalizeFuncPC(fs *flag.FlagSet) uintptr {
+	return reflect.ValueOf(fs.GetNormalizeFunc()).Pointer()
+}
+
 // InitDefaultHelpFlag adds default help flag to c.
 // It is called automatically by executing the c or by calling help and usage.
 // If c already has help flag, it will do nothing.
@@ -1330,6 +1363,12 @@ func (c *Command) initDefaultCommandsFast(args []string) bool {
 	// order. A tree whose groups panic is left to the long way, which merges
 	// before the panic as upstream does.
 	if !c.groupsDefined() {
+		return false
+	}
+	// Those Finds also merge the flags of the commands they walk. Merging twice
+	// is merging once, unless a normalize function renames a flag between the
+	// two: the flag is then merged again, under its new name.
+	if c.normalizesFlags() {
 		return false
 	}
 	if len(c.commands) == 0 && len(args) > 0 {
