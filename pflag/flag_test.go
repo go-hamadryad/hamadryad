@@ -226,6 +226,23 @@ func TestSetNormalizeFuncCollision(t *testing.T) {
 	}
 }
 
+// TestSetNormalizeFuncCollisionThenRename: a flag renamed after a collision
+// does not give the name back to the flag that lost it.
+func TestSetNormalizeFuncCollisionThenRename(t *testing.T) {
+	fs := quiet()
+	fs.String("a_b", "", "")
+	fs.String("a-b", "", "")
+	fs.String("c_d", "", "")
+	renamed := fs.Lookup("a_b")
+	fs.SetNormalizeFunc(dashes)
+	if fs.Lookup("a-b") != renamed {
+		t.Errorf("the later rename gave a-b back to the flag that lost it")
+	}
+	if g := names(fs, fs.VisitAll); g != "a-b,c-d" {
+		t.Errorf("sorted VisitAll = %s", g)
+	}
+}
+
 // TestSetNormalizeFuncKeepsScan: a function that renames nothing builds no map.
 func TestSetNormalizeFuncKeepsScan(t *testing.T) {
 	fs := quiet()
