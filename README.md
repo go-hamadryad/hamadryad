@@ -3,7 +3,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/go-hamadryad/hamadryad.svg)](https://pkg.go.dev/github.com/go-hamadryad/hamadryad)
 [![ci](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml/badge.svg)](https://github.com/go-hamadryad/hamadryad/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
-[![status: v0.19.1](https://img.shields.io/badge/status-v0.19.1-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
+[![status: v0.19.2](https://img.shields.io/badge/status-v0.19.2-orange.svg)](https://go-hamadryad.github.io/docs/latest/status/)
 
 **A drop-in, API-compatible substitute for [spf13/cobra](https://github.com/spf13/cobra)
 whose command tree is pre-built at compile time into static tables.**
@@ -21,7 +21,7 @@ against upstream so that nothing else changes.
 > stdout, stderr, error, command run and hook order compared). **v0.3.0 adds
 > `hamadryad gen`, which pre-builds the help and usage text only** (see below); the
 > command tree is still built at run time, and the compile-time tree is a later slice.
-> **The latest release is v0.19.1** (see "v0.8.0 to v0.19.1" below, and the upgrade
+> **The latest release is v0.19.2** (see "v0.8.0 to v0.19.2" below, and the upgrade
 > notes there and under "Flag plans": rerun `hamadryad gen`); no wall-time
 > speed-up over upstream cobra is claimed; the start-up gains over upstream on this page
 > are allocation counts, which are exact; the timings it quotes come from one-core
@@ -115,7 +115,7 @@ replace github.com/spf13/pflag => github.com/go-hamadryad/hamadryad/dropin/pflag
 Design, versioning and what to do when `replace` is not possible (a versioned
 `go install pkg@version`): [design/drop-in-modules.md](design/drop-in-modules.md).
 
-## v0.8.0 to v0.19.1
+## v0.8.0 to v0.19.2
 
 Release notes: <https://github.com/go-hamadryad/hamadryad/releases>. Each line
 summarises that release's "What's Changed" entries; details of `gen` are in the section
@@ -165,7 +165,14 @@ below.
   `pflag` fix. When two flag sets share a flag (`AddFlagSet`) and one of them has a
   normalize function that renames it, the other set still finds the flag by the name it
   registered, as upstream does; earlier releases answered to the new name instead. Two flags that
-  a normalize function brings to one name now also behave as upstream's. No API change.
+  a normalize function brings to one name now also behave as upstream's, except that `Visit`
+  and `NFlag` can still differ in rare cases. No API change.
+  **Upgrading: rerun `hamadryad gen`**, for the same reason as v0.19.0.
+- **v0.19.2** ([release](https://github.com/go-hamadryad/hamadryad/releases/tag/v0.19.2)):
+  `cobra` fix. In a command tree that uses a normalize function
+  (`SetGlobalNormalizationFunc`, or `SetNormalizeFunc` on a command's flags), the persistent
+  flags a command inherits could end up under other names than upstream's. Such trees now
+  start by the longer path upstream takes; the others are not affected. No API change.
   **Upgrading: rerun `hamadryad gen`**, for the same reason as v0.19.0.
 
 ## Flag plans (v0.18.0)
