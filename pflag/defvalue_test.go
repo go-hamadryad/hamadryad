@@ -75,8 +75,7 @@ func TestDefValueIsLazyButExact(t *testing.T) {
 	// nothing was formatted at definition
 	// (scalars only: a slice or a map shares its backing store with the
 	// caller, who may write into it, so its text is taken at definition)
-	for _, e := range fs.formal {
-		fl := e.flag
+	for _, fl := range fs.formal {
 		if fl.Name == "l" || fl.Name == "m" {
 			if fl.DefValue == "" || fl.defKind != defNone {
 				t.Fatalf("%s did not format its default at registration: %q kind=%v", fl.Name, fl.DefValue, fl.defKind)

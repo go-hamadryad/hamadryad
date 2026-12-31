@@ -122,12 +122,13 @@ type FlagSet struct {
 	addedGoFlagSets []interface{ Parse([]string) error } // Parse parses each with no arguments
 }
 
-// An entry is a flag under the name one set registered it with. The name is
-// kept apart from Flag.Name because sets share flags (AddFlagSet): a set that
-// normalizes names renames the flag, and the others still know it by theirs.
+// An entry is a flag under the name one set registered it with: Name hides
+// Flag.Name. The two are kept apart because sets share flags (AddFlagSet): a
+// set that normalizes names renames the flag, and the others still know it by
+// theirs.
 type entry struct {
-	name string
-	flag *Flag
+	Name string
+	*Flag
 }
 
 // A Flag represents the state of a flag.
@@ -258,7 +259,7 @@ type SliceValue interface {
 // sortByName orders entries by registered name. It sorts pointers because every
 // pointer type shares one compiled copy of the sort.
 func sortByName(entries []*entry) {
-	slices.SortFunc(entries, func(a, b *entry) int { return strings.Compare(a.name, b.name) })
+	slices.SortFunc(entries, func(a, b *entry) int { return strings.Compare(a.Name, b.Name) })
 }
 
 // NewFlagSet returns a new, empty flag set with the specified name,
@@ -319,28 +320,28 @@ func (f *FlagSet) SetNormalizeFunc(n func(f *FlagSet, name string) NormalizedNam
 		if f.shadowed(*e) {
 			continue
 		}
-		name := string(f.normalizeFlagName(e.flag.Name))
-		if name == e.name {
+		name := string(f.normalizeFlagName(e.Flag.Name))
+		if name == e.Name {
 			continue
 		}
 		// Two flags may end up under one name: the renamed one takes it, and
 		// only the index can say so.
 		f.buildIndex()
-		f.index[e.name] = nil // reads as absent; delete would link more of the map code
-		f.index[name] = e.flag
+		f.index[e.Name] = nil // reads as absent; delete would link more of the map code
+		f.index[name] = e.Flag
 		for j := range f.actual {
 			if f.actual[j] == *e {
-				f.actual[j].name = name
+				f.actual[j].Name = name
 			}
 		}
-		e.name, e.flag.Name = name, name
+		e.Name, e.Flag.Name = name, name
 	}
 }
 
 // shadowed reports whether another flag of the set was renamed to e's name:
 // Lookup and the sorted VisitAll no longer reach e.
 func (f *FlagSet) shadowed(e entry) bool {
-	return f.index != nil && f.index[e.name] != e.flag
+	return f.index != nil && f.index[e.Name] != e.Flag
 }
 
 // buildIndex makes the map of the flags by registered name, once.
@@ -350,7 +351,7 @@ func (f *FlagSet) buildIndex() {
 	}
 	f.index = make(map[string]*Flag, len(f.formal))
 	for _, e := range f.formal {
-		f.index[e.name] = e.flag
+		f.index[e.Name] = e.Flag
 	}
 }
 
@@ -388,7 +389,7 @@ func (f *FlagSet) VisitAll(fn func(*Flag)) {
 		sortByName(f.sortedFormal)
 		// A flag the set knew by two names may now have one. Entries of one
 		// name that are not shadowed are all the flag the index holds.
-		f.sortedFormal = slices.CompactFunc(f.sortedFormal, func(a, b *entry) bool { return a.name == b.name })
+		f.sortedFormal = slices.CompactFunc(f.sortedFormal, func(a, b *entry) bool { return a.Name == b.Name })
 	}
 	visitSorted(f.sortedFormal, fn)
 }
@@ -396,14 +397,14 @@ func (f *FlagSet) VisitAll(fn func(*Flag)) {
 // visit calls fn for each flag of list.
 func visit(list []entry, fn func(*Flag)) {
 	for _, e := range list {
-		fn(e.flag.resolveDefault())
+		fn(e.resolveDefault())
 	}
 }
 
 // visitSorted is visit for a name-ordered list.
 func visitSorted(list []*entry, fn func(*Flag)) {
 	for _, e := range list {
-		fn(e.flag.resolveDefault())
+		fn(e.resolveDefault())
 	}
 }
 
@@ -431,8 +432,11 @@ func (f *FlagSet) HasFlags() bool { return len(f.formal) > 0 }
 // HasAvailableFlags returns a bool to indicate if the FlagSet has any flags
 // that are not hidden.
 func (f *FlagSet) HasAvailableFlags() bool {
-	for _, e := range f.formal {
-		if !e.flag.Hidden && !f.shadowed(e) {
+	for _, flag := range f.formal {
+		if f.shadowed(flag) {
+			continue
+		}
+		if !flag.Hidden {
 			return true
 		}
 	}
@@ -446,15 +450,17 @@ func (f *FlagSet) Lookup(name string) *Flag {
 
 // lookup finds a flag by its already normalized name.
 func (f *FlagSet) lookup(name string) *Flag {
-	if f.index == nil && len(f.formal) <= indexThreshold {
-		for i := range f.formal {
-			if e := &f.formal[i]; e.name == name {
-				return e.flag.resolveDefault()
+	if f.index == nil {
+		if len(f.formal) <= indexThreshold {
+			for _, flag := range f.formal {
+				if flag.Name == name {
+					return flag.resolveDefault()
+				}
 			}
+			return nil
 		}
-		return nil
+		f.buildIndex()
 	}
-	f.buildIndex()
 	if flag := f.index[name]; flag != nil {
 		return flag.resolveDefault()
 	}
@@ -478,8 +484,8 @@ func (f *FlagSet) ShorthandLookup(name string) *Flag {
 
 // shorthand finds the flag whose one-letter shorthand is c.
 func (f *FlagSet) shorthand(c byte) *Flag {
-	for _, e := range f.formal {
-		if flag := e.flag; flag.Shorthand != "" && flag.Shorthand[0] == c {
+	for _, flag := range f.formal {
+		if flag.Shorthand != "" && flag.Shorthand[0] == c {
 			return flag.resolveDefault()
 		}
 	}
@@ -580,14 +586,14 @@ func (f *FlagSet) Set(name, value string) error {
 	return nil
 }
 
-// markActual records e's flag as set, once.
-func (f *FlagSet) markActual(e entry) {
+// markActual records flag as set, once under each name.
+func (f *FlagSet) markActual(flag entry) {
 	for _, a := range f.actual {
-		if a.flag == e.flag {
+		if a == flag {
 			return
 		}
 	}
-	f.actual = append(f.actual, e)
+	f.actual = append(f.actual, flag)
 	f.sortedActual = nil
 }
 
